@@ -1,6 +1,7 @@
 package app.capio;
 
 import android.content.ContentResolver;
+import android.graphics.Bitmap;
 import android.content.ContentValues;
 import android.content.Context;
 import android.hardware.display.DisplayManager;
@@ -12,6 +13,7 @@ import android.media.AudioRecord;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
@@ -43,8 +45,8 @@ public class RecorderEngine {
     private synchronized void note(String s) {
         runLog.append('[').append(SystemClock.elapsedRealtime() - startWall).append("ms] ")
               .append(s).append('\n');
-        if (runLog.length() > 4000) {
-            runLog.delete(0, runLog.length() - 3000);
+        if (runLog.length() > 12000) {
+            runLog.delete(0, runLog.length() - 10000);
         }
     }
 
@@ -123,6 +125,10 @@ public class RecorderEngine {
     private volatile boolean keepProjection;
     private boolean segmentNotified;
     private volatile int vFrames;
+    private int encPtsLogged;
+    /** 实际写进 MP4 的第一/最后一个视频 PTS（微秒），收尾时打印，用来核对成片时长 */
+    private long firstWrittenPts = -1L;
+    private long lastWrittenPtsDst = -1L;
     private byte[] lastFrameBytes;
     private long lastSlot = -1L;
     private final long startWall = SystemClock.elapsedRealtime();
@@ -227,7 +233,10 @@ public class RecorderEngine {
                 // 缓冲区用整屏尺寸，编码器尺寸只决定输出面大小
                 CropRenderer cr = new CropRenderer(cropRX, cropRY, cropRW, cropRH,
                         encW, encH, vdW, vdH, cfg.fps, new CropRenderer.Reporter() {
-                            @Override public void note(String s) { note(s); }
+                            // 必须显式写外层类名：匿名类自己也有 note()，直接调 note(s)
+                            // 会变成递归调用自己 → StackOverflowError 被 CropRenderer
+                            // 里的 catch(Throwable) 吞掉，渲染层的日志全丢（v9.75 就是这毛病）
+                            @Override public void note(String s) { RecorderEngine.this.note(s); }
                         });
                 cr.start(vSurface);
                 Surface in = cr.getInputSurface();
@@ -779,6 +788,14 @@ public class RecorderEngine {
                         firstRawPts = rawPts;
                         firstWallUs = nowUs;
                     }
+                    // 前 3 帧把「编码器给的时间戳」与「真实经过时间」并排打出来：
+                    // 两者成比例就说明时间轴是对的，成片时长会如实反映录制时长
+                    if (encPtsLogged < 3) {
+                        encPtsLogged++;
+                        note("enc pts #" + encPtsLogged + "=" + rawPts + "us 首帧基准="
+                                + firstRawPts + "us 相对=" + (rawPts - firstRawPts)
+                                + "us 真实经过=" + (nowUs - firstWallUs) + "us");
+                    }
 
                     if (!muxerStarted) maybeStartMuxer();
                     if (vFrames == 0 && info.size > 0) note("first video buffer size=" + info.size);
@@ -862,6 +879,8 @@ public class RecorderEngine {
     }
 
     private void writeVideo(ByteBuffer data, int size, long ptsUs, int flags) {
+        if (firstWrittenPts < 0) firstWrittenPts = ptsUs;
+        lastWrittenPtsDst = ptsUs;
         if (sink != null) {
             byte[] buf = sink.alloc(size, true);
             data.position(0);
@@ -1288,6 +1307,15 @@ public class RecorderEngine {
             Log.w(TAG, "mediastore finalize", t);
         }
 
+        if (ok) {
+            note("v pts 首=" + firstWrittenPts + "us 末=" + lastWrittenPtsDst + "us 共 "
+                    + vFrames + " 帧 → 视频时长约 "
+                    + Math.max(0, (lastWrittenPtsDst - firstWrittenPts) / 1000L) + "ms");
+            // 区域录制：录完自己核对一遍成片（时长 + 首帧亮度），黑屏/时间轴错位
+            // 在 diag 里就能直接看出来，不必把片子拷出来看
+            verifyCropOutput();
+        }
+
         if (!keepProjection) {
             try { projection.stop(); } catch (Throwable t) { }
         }
@@ -1310,8 +1338,66 @@ public class RecorderEngine {
         cb.onFinished(ok ? outPath : null, err, vFrames, durMs);
     }
 
-    private static void stopRecord(AudioRecord rec) {
-        if (rec == null) return;
+    /**
+     * 区域录制成片自检：读回刚写好的 MP4，打印时长/尺寸与首帧 4×4 亮度分布。
+     *
+     * <p>用途：黑屏（整帧亮度接近 0）和裁剪区域错位（亮度分布与屏幕实际内容对不上）
+     * 在 diag.txt 里就能直接判断，不用把片子从手机拷出来。只在区域录制时执行，
+     * 全屏录制不受影响；任何异常都只记日志，绝不影响录制本身的结果。
+     */
+    private void verifyCropOutput() {
+        if (!cropActive || outUri == null) return;
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(ctx, outUri);
+            String dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            String w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            note("crop 成片自检 时长=" + dur + "ms 尺寸=" + w + "x" + h
+                    + " 实际录制=" + (SystemClock.elapsedRealtime() - startWall) + "ms"
+                    + "（以文件时长对实际录制时长为准）");
+            Bitmap bm = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (bm == null) {
+                note("crop 成片自检 首帧解码失败（拿不到第一帧）");
+                return;
+            }
+            int gw = 4, gh = 4;
+            StringBuilder sb = new StringBuilder(64);
+            long all = 0;
+            for (int gy = 0; gy < gh; gy++) {
+                for (int gx = 0; gx < gw; gx++) {
+                    int x0 = gx * bm.getWidth() / gw;
+                    int x1 = Math.max(x0 + 1, (gx + 1) * bm.getWidth() / gw);
+                    int y0 = gy * bm.getHeight() / gh;
+                    int y1 = Math.max(y0 + 1, (gy + 1) * bm.getHeight() / gh);
+                    long sum = 0;
+                    int n = 0;
+                    for (int y = y0; y < y1; y += 4) {
+                        for (int x = x0; x < x1; x += 4) {
+                            int c = bm.getPixel(x, y);
+                            sum += ((c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587
+                                    + (c & 0xFF) * 114) / 1000;
+                            n++;
+                        }
+                    }
+                    long v = n == 0 ? 0 : sum / n;
+                    all += v;
+                    sb.append(v).append(gx == gw - 1 ? (gy == gh - 1 ? "" : "/") : ",");
+                }
+            }
+            long avg = all / (gw * gh);
+            note("crop 成片自检 首帧亮度(4x4)=" + sb + " 平均=" + avg
+                    + (avg <= 3 ? " ← 整帧全黑，裁剪链路还是没出画面" : ""));
+            bm.recycle();
+        } catch (Throwable t) {
+            note("crop 成片自检失败：" + t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : " " + t.getMessage()));
+        } finally {
+            try { r.release(); } catch (Throwable ignore) { }
+        }
+    }
+
+    private static void stopRecord(AudioRecord rec) {        if (rec == null) return;
         try {
             if (rec.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) rec.stop();
         } catch (Throwable t) { }

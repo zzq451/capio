@@ -59,14 +59,23 @@ public class CropRenderer {
           + "  vTex = aTex;\n"
           + "}\n";
 
+    /**
+     * 片元着色器：先按 uCrop 在「屏幕坐标（y 向下）」里取区域，再换成 GL 的 y 向上，
+     * 最后乘 SurfaceTexture.getTransformMatrix() 的 uTx 才能落到真正的采样坐标。
+     *
+     * <p>少这一步就会全黑：VirtualDisplay 生产的是整屏缓冲，OES 纹理的采样空间不是
+     * 「屏幕 0..1」，必须经过 transform（它包含 crop 与朝向）才映射得对。
+     */
     private static final String FS =
             "precision mediump float;\n"
           + "varying vec2 vTex;\n"
           + "uniform sampler2D uTex;\n"
           + "uniform vec4 uCrop;\n"     // x, y, w, h（0..1，y 从屏幕顶部算）
+          + "uniform mat4 uTx;\n"       // SurfaceTexture.getTransformMatrix()
           + "void main() {\n"
           + "  vec2 p = uCrop.xy + vTex * uCrop.zw;\n"
-          + "  gl_FragColor = texture2D(uTex, vec2(p.x, p.y));\n"
+          + "  p.y = 1.0 - p.y;\n"
+          + "  gl_FragColor = texture2D(uTex, (uTx * vec4(p, 0.0, 1.0)).xy);\n"
           + "}\n";
 
     /** 编码器吃下的尺寸（偶数） */
@@ -75,6 +84,9 @@ public class CropRenderer {
     private final int bufW, bufH;
     private final float cx, cy, cw, ch;
     private final long intervalMs;
+    /** 目标帧间隔（纳秒）：时间戳一律按它量化，保证 CFR 对齐 */
+    private final long intervalNs;
+    private final int fps;
     private final Reporter rep;
 
     private final Object lock = new Object();
@@ -96,9 +108,14 @@ public class CropRenderer {
     private FloatBuffer vertexBuf, texBuf;
     private long startWall;
     private long lastPtsNs;
+    /** 时间戳基准（第一帧绘制时的墙钟纳秒）：PTS 一律按墙钟算，不再信 SurfaceTexture 时间戳 */
+    private long baseWallNs = -1;
+    private int frameNo;
+    private int ptsLogged;
+    private int ptCallLogged;
     private boolean firstFrameLogged;
     private boolean transformLogged;
-    private boolean ptsWarned;
+    private boolean uTxWarned;
 
     private volatile boolean running;
     private volatile boolean framePending;
@@ -123,7 +140,9 @@ public class CropRenderer {
         this.bufH = Math.max(2, bufH & ~1);
         // 送帧节奏跟着目标帧率走（25fps 以上按 33ms）
         int f = (fps < 5 || fps > 120) ? 30 : fps;
-        this.intervalMs = Math.max(10, 1000 / f - 1);
+        this.fps = f;
+        this.intervalMs = Math.max(4, 1000 / f - 1);
+        this.intervalNs = Math.max(1000000L, 1000000000L / f);
         this.rep = rep;
     }
 
@@ -234,10 +253,11 @@ public class CropRenderer {
         long lastBeat = 0;
         int beats = 0;
         long lastSwapAt = 0;
+        int waitMs = (int) Math.max(4, Math.min(20, intervalMs));
         try {
             while (running) {
                 synchronized (lock) {
-                    try { lock.wait(20); } catch (InterruptedException e) { break; }
+                    try { lock.wait(waitMs); } catch (InterruptedException e) { break; }
                 }
                 if (!running) break;
 
@@ -259,8 +279,7 @@ public class CropRenderer {
                             surfaceTexture.getTransformMatrix(m);
                             System.arraycopy(m, 0, txMatrix, 0, 16);
                             txReady = true;
-                            note("crop 首帧到达 transform=[" + round(m[0]) + "," + round(m[5])
-                                    + "," + round(m[12]) + "," + round(m[13]) + "] ts=" + ts);
+                            note("crop 首帧 transform16=[" + join(m) + "] ts=" + ts);
                         }
                     }
                 } catch (Throwable t) {
@@ -279,32 +298,38 @@ public class CropRenderer {
                 long since = wall - lastSwapAt;
                 boolean due = since >= intervalMs;
                 boolean keepAlive = since >= 150;
-                if (!(fresh && due) && !keepAlive) continue;
+                boolean drew = false;
 
-                try {
-                    draw(fresh ? ts : 0);
-                    lastSwapAt = SystemClock.elapsedRealtime();
-                    frameCount++;
-                    if (!firstFrameLogged) {
-                        firstFrameLogged = true;
-                        note("crop 首帧已送进编码器 ts=" + lastPtsNs + " 耗时="
-                                + (SystemClock.elapsedRealtime() - startWall) + "ms");
-                    }
-                } catch (Throwable t) {
-                    errCount++;
-                    lastError = describe(t);
-                    if (errCount <= 3 || errCount % 120 == 0) {
-                        note("crop 渲染失败 #" + errCount + "：" + lastError);
-                        Log.w(TAG, "crop draw failed", t);
+                if ((fresh && due) || keepAlive) {
+                    try {
+                        draw();
+                        drew = true;
+                        lastSwapAt = SystemClock.elapsedRealtime();
+                        frameCount++;
+                        if (!firstFrameLogged) {
+                            firstFrameLogged = true;
+                            note("crop 首帧已送进编码器 pts=" + lastPtsNs + "ns 耗时="
+                                    + (SystemClock.elapsedRealtime() - startWall) + "ms");
+                        }
+                    } catch (Throwable t) {
+                        errCount++;
+                        lastError = describe(t);
+                        if (errCount <= 3 || errCount % 120 == 0) {
+                            note("crop 渲染失败 #" + errCount + "：" + lastError);
+                            Log.w(TAG, "crop draw failed", t);
+                        }
                     }
                 }
 
+                // 心跳放在 continue 之前：没画出帧的时候也要能看见卡在哪
                 long t2 = SystemClock.elapsedRealtime();
-                boolean needBeat = (beats < 10) ? (t2 - lastBeat >= 500) : (t2 - lastBeat >= 3000);
-                if (needBeat && beats < 60) {
+                long beatEvery = (beats < 8) ? 1000 : 3000;
+                if (beats < 40 && t2 - lastBeat >= beatEvery) {
                     lastBeat = t2;
                     beats++;
-                    note("crop 心跳 " + (t2 - startWall) + "ms " + stats());
+                    note("crop 心跳 " + (t2 - startWall) + "ms " + stats()
+                            + " pts=" + (lastPtsNs / 1000000) + "ms"
+                            + (drew ? "" : "（本轮无帧）"));
                 }
             }
         } finally {
@@ -313,17 +338,37 @@ public class CropRenderer {
         }
     }
 
-    private long firstTsNs = -1;
-
-    private void draw(long tsNs) {
-        // SurfaceTexture 的时间戳是 CLOCK_MONOTONIC 绝对纳秒，必须先减去首帧基准，
-        // 否则编码器拿到的 PTS 巨大，成片时长会被拉长成几十秒（录几秒变 24 秒）
-        if (firstTsNs < 0) firstTsNs = tsNs;
-        long pts = tsNs - firstTsNs;
-        if (pts < 0) pts = 0;
-        if (pts <= 0) pts = lastPtsNs + 16000000L;
-        if (pts <= lastPtsNs) pts = lastPtsNs + 1000000L;
+    /**
+     * 画一帧并送进编码器。
+     *
+     * <p><b>时间轴（v9.76 修复）</b>：PTS 一律用「墙钟经过时间」按目标帧间隔量化，
+     * 不再用 SurfaceTexture 的时间戳。<br>
+     * 原因有两个：
+     * <ol>
+     *   <li>原来的基准 <code>firstTsNs</code> 可能被「补帧」路径写成 0（没有任何新帧时
+     *       走 keepAlive 分支，传进来的 ts 是 0），首帧基准一错，后面每帧的 PTS 就整体
+     *       偏移/跳变，成片时长会从几秒变成几十秒。</li>
+     *   <li><code>eglPresentationTimeANDROID</code> 只在部分驱动上真的被编码器采用；
+     *       但按墙钟算出来的 PTS 无论编码器采不采用都对——采用了就照它写盘，
+     *       没采用则编码器自己按真实时间打时间戳，两者都等于真实经过时间。</li>
+     * </ol>
+     * 量化到 1/fps 是为了让引擎的 CFR 补帧逻辑正好落在槽位上。
+     */
+    private void draw() {
+        long nowNs = SystemClock.elapsedRealtimeNanos();
+        if (baseWallNs < 0) baseWallNs = nowNs;
+        long slot = (nowNs - baseWallNs) / intervalNs;
+        long pts = slot * intervalNs;
+        // 严格递增：同一槽位内补画多帧时顺延一个间隔，避免编码器丢帧或时间轴倒流
+        if (pts <= lastPtsNs) pts = lastPtsNs + intervalNs;
         lastPtsNs = pts;
+        frameNo++;
+        if (ptsLogged < 5) {
+            ptsLogged++;
+            note("crop pts #" + frameNo + "=" + pts + "ns（" + (pts / 1000000) + "ms）"
+                    + " 墙钟=" + ((nowNs - baseWallNs) / 1000000) + "ms"
+                    + " 帧间隔=" + (intervalNs / 1000) + "us");
+        }
 
         GLES20.glViewport(0, 0, outW, outH);
         GLES20.glClearColor(0f, 0f, 0f, 1f);
@@ -336,6 +381,10 @@ public class CropRenderer {
         GLES20.glUniform4f(uCrop, cx, cy, cw, ch);
         if (uTx >= 0 && txReady) {
             GLES20.glUniformMatrix4fv(uTx, 1, false, txMatrix, 0);
+        } else if (!uTxWarned) {
+            uTxWarned = true;
+            note("crop 着色器里没有 uTx（loc=" + uTx + " txReady=" + txReady + "），"
+                    + "纹理不做变换，画面可能错位");
         }
 
         GLES20.glEnableVertexAttribArray(aPos);
@@ -352,17 +401,16 @@ public class CropRenderer {
             if (glErrCount <= 3) {
                 note("crop GL 错误 0x" + Integer.toHexString(ge)
                         + "（prog=" + program + " pos=" + aPos + " tex=" + aTex
-                        + " uTex=" + uTex + " uCrop=" + uCrop + "）");
+                        + " uTex=" + uTex + " uCrop=" + uCrop + " uTx=" + uTx + "）");
             }
         }
 
         // 时间戳交给编码器，保证音画同步；扩展不可用不算致命，只记一次日志
-        if (!EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, pts)) {
-            if (!ptsWarned) {
-                ptsWarned = true;
-                note("crop eglPresentationTimeANDROID 不可用 eglErr=" + hexEg()
-                        + "，改用 swap 时间戳");
-            }
+        boolean ptOk = EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, pts);
+        if (ptCallLogged < 3) {
+            ptCallLogged++;
+            note("crop eglPresentationTimeANDROID(" + pts + ")=" + ptOk
+                    + (ptOk ? "" : " eglErr=" + hexEg()));
         }
         if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
             throw new RuntimeException("eglSwapBuffers 失败 eglErr=" + hexEg()
@@ -415,8 +463,10 @@ public class CropRenderer {
         uTx = GLES20.glGetUniformLocation(program, "uTx");
         if (aPos < 0 || aTex < 0 || uTex < 0 || uCrop < 0) {
             throw new RuntimeException("着色器变量没找到 pos=" + aPos + " tex=" + aTex
-                    + " uTex=" + uTex + " uCrop=" + uCrop);
+                    + " uTex=" + uTex + " uCrop=" + uCrop + " uTx=" + uTx);
         }
+        note("crop 着色器 ok aPos=" + aPos + " aTex=" + aTex + " uTex=" + uTex
+                + " uCrop=" + uCrop + " uTx=" + uTx);
         vertexBuf = floats(new float[]{-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f});
         texBuf = floats(new float[]{0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f});   // 上下翻转
 
@@ -515,6 +565,16 @@ public class CropRenderer {
 
     private static String round(float f) {
         return String.valueOf(Math.round(f * 1000f) / 1000f);
+    }
+
+    /** 把 16 个矩阵值拼成一行，方便从 diag 里一眼看出 transform 到底是什么 */
+    private static String join(float[] m) {
+        StringBuilder sb = new StringBuilder(96);
+        for (int i = 0; i < m.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(round(m[i]));
+        }
+        return sb.toString();
     }
 
     private void clearGlErrors() {

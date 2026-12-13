@@ -70,6 +70,24 @@
 - 全屏模式走原链路，行为与之前完全一致；裁剪渲染启动失败时自动回退全屏，不影响录制
 - 修复更新日志弹窗最上面两行的换行显示成字面 `\n`
 
+## v9.76
+- **区域录制黑屏真正修好**：`CropRenderer` 的片元着色器补上
+  `uniform mat4 uTx`（`SurfaceTexture.getTransformMatrix()`），纹理坐标先按裁剪矩形取区域、
+  再换到 GL 的 y 向上，最后乘 `uTx` 才落到真正的采样空间。v9.75 只是算了矩阵没在着色器里用，
+  所以整帧采到的是无效区域 → 全黑
+- **区域录制时长（录几秒出 24 秒）**：帧时间戳不再用 `SurfaceTexture` 的绝对时间戳，
+  改为「墙钟经过时间按目标帧间隔量化」（第 n 帧 PTS = round(墙钟/间隔) × 间隔）。
+  原来首帧基准可能被「补帧」分支写成 0，基准一错后面整体偏移；现在无论编码器是否真的
+  采用 `eglPresentationTimeANDROID`，时间轴都等于真实经过时间
+- 渲染层日志不再丢失：匿名 `Reporter` 里的 `note(s)` 变成了递归调用自己 →
+  `StackOverflowError` 被 `catch(Throwable)` 吞掉，v9.75 的 `crop` 日志一条都没进 diag
+- 新增诊断：首帧 transform 矩阵 16 个值、前 5 帧 PTS、`eglPresentationTimeANDROID`
+  返回值、编码器输出前 3 帧 PTS 与真实经过时间对照、写盘 PTS 首末值
+- 新增成片自检（仅区域录制）：录完用 `MediaMetadataRetriever` 读回文件，打印时长/尺寸与
+  首帧 4×4 亮度分布，全黑或区域错位在 diag 里就能一眼看出
+- 心跳日志即使某轮没画出帧也会记录（原来被 `continue` 跳过）
+- 全屏录制链路不变：区域未启用时不做任何额外工作
+
 ## v9.74
 - 区域录制渲染层重写（`CropRenderer`）：
   - **所有 EGL / GL / SurfaceTexture 操作搬进渲染线程**，包括 `eglInitialize`、建 context、
