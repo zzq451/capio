@@ -104,9 +104,13 @@ public class CropRenderer {
     }
 
     private void renderLoop() {
+        // EGL 上下文是线程绑定的：渲染线程必须自己 makeCurrent，否则所有 GL 调用都会失败
         try {
-            surfaceTexture.setOnFrameAvailableListener(null);
-        } catch (Throwable ignore) { }
+            EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
+        } catch (Throwable t) {
+            Log.e(TAG, "render thread makeCurrent failed", t);
+            return;
+        }
         while (running) {
             synchronized (lock) {
                 try { lock.wait(50); } catch (InterruptedException e) { break; }

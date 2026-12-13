@@ -312,7 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.72 新增区域录制（上半/下半/左半/右半）\n"
+                .setMessage("v9.73 修复区域录制录不到画面（EGL 上下文未绑定渲染线程）\\n"
+                        + "v9.72 新增区域录制（上半/下半/左半/右半）\n"
                         + "v9.68 关于页新增「检查更新」：有新版直接下载，无需跳转商店\n"
                         + "v9.67 关于页新增项目主页入口\n"
                         + "v9.65 更新日志补全；色彩链路通过 BT.601 标记修正\n"
