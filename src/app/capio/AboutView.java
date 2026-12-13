@@ -22,8 +22,13 @@ public class AboutView extends LinearLayout {
     private final CloseListener listener;
     private Runnable supportOpener;
     private Runnable onboardOpener;
+    private Runnable updateOpener;
     private LinearLayout root;
     private String version = "?";
+
+    public void setUpdateOpener(Runnable r) {
+        this.updateOpener = r;
+    }
 
     public void setOnboardOpener(Runnable r) {
         this.onboardOpener = r;
@@ -118,6 +123,11 @@ public class AboutView extends LinearLayout {
                 "本应用仅用于录制你有权录制的内容。请遵守所在地法律法规与他人隐私，"
                         + "不要用于未经许可的录制与传播。因使用本应用产生的一切后果由使用者自行承担。");
 
+        row("检查更新", "", new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (updateOpener != null) updateOpener.run();
+            }
+        });
         row("重新查看引导", "", new OnClickListener() {
             @Override public void onClick(View v) {
                 if (onboardOpener != null) onboardOpener.run();
@@ -302,7 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.67 发布到 GitHub；关于页可直接跳到仓库\\n"
+                .setMessage("v9.68 关于页新增「检查更新」：直连 GitHub Releases，无需服务器\\n"
+                        + "v9.67 发布到 GitHub；关于页可直接跳到仓库\\n"
                         + "v9.65 更新日志补全；色彩链路通过 BT.601 标记修正\n"
                         + "v9.64 修复画面发灰/发黑：色彩标记改为 BT.601 与实际编码一致\n"
                         + "v9.62 显式设置 Profile / Level 5.1，码率能到设定值\n"

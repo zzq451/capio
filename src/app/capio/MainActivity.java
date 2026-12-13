@@ -1168,6 +1168,9 @@ public class MainActivity extends Activity {
         aboutView.setSupportOpener(new Runnable() {
             @Override public void run() { showSupport(); }
         });
+        aboutView.setUpdateOpener(new Runnable() {
+            @Override public void run() { checkUpdate(); }
+        });
         aboutView.setOnboardOpener(new Runnable() {
             @Override public void run() { showOnboardingFromAbout(); }
         });
@@ -1234,6 +1237,44 @@ public class MainActivity extends Activity {
         } catch (Throwable ignore) {
         }
         spinGear();
+    }
+
+    private void checkUpdate() {
+        Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
+        final String cur = versionName();
+        UpdateCheck.run(new UpdateCheck.Callback() {
+            @Override public void onResult(String tag, String url, String err) {
+                if (err != null) {
+                    Toast.makeText(MainActivity.this, "检查失败：" + err, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (tag == null) return;
+                final String latest = tag.replaceAll("^[vV]", "");
+                if (latest.equals(cur)) {
+                    Toast.makeText(MainActivity.this, "已是最新版本 v" + cur, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("发现新版本 " + tag)
+                        .setMessage("当前 v" + cur + " → " + tag)
+                        .setPositiveButton("去下载", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(url)));
+                                } catch (Throwable ignore) { }
+                            }
+                        })
+                        .setNegativeButton("以后再说", null)
+                        .show();
+            }
+        });
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) { return "?"; }
     }
 
     private void showOnboardingFromAbout() {
