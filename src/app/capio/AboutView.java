@@ -312,7 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.76 区域录制真正修好：着色器补上纹理变换矩阵（黑屏根因），帧时间戳改按墙钟量化（录几秒变 24 秒的根因），渲染层日志不再丢失；录完自动核对成片时长与首帧亮度\\n"
+                .setMessage("v9.77 区域录制全黑真正修好：片元着色器改用 samplerExternalOES 采样 OES 外部纹理（原来写成 sampler2D，驱动不报错但采样恒为黑）；纹理变换矩阵改为每帧刷新；心跳改 500ms 并给出「真新帧」计数；getTimestamp 长期为 0 时直接判定上游无帧并明确报错，不再产出黑片\n"
+                        + "v9.76 区域录制真正修好：着色器补上纹理变换矩阵（黑屏根因），帧时间戳改按墙钟量化（录几秒变 24 秒的根因），渲染层日志不再丢失；录完自动核对成片时长与首帧亮度\n"
                         + "v9.75 区域录制修复黑屏与时长异常（时间戳基准、纹理变换矩阵）\\n"
                         + "v9.74 区域录制重写渲染层：全部 EGL 操作搬进渲染线程，"
                         + "补 RECORDABLE 配置与整屏缓冲区尺寸，逐步日志可定位卡在哪一层\n"

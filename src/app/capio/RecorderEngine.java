@@ -750,22 +750,28 @@ public class RecorderEngine {
                     }
                 } else if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (eosSent && SystemClock.elapsedRealtime() > eosDeadline) break;
+                    // 区域录制：上游长期没有真帧（SurfaceTexture.getTimestamp() 一直为 0）
+                    // → 立即判定「屏幕镜像没把画面送进裁剪层」，给明确中文错误，不产出黑片
+                    CropRenderer crS = cropRenderer;
+                    if (!eosSent && cropActive && crS != null && abortReason == null
+                            && crS.upstreamSilent() && crS.incoming() == 0
+                            && SystemClock.elapsedRealtime() - startWall > 2500) {
+                        String st = crS.stats();
+                        abortReason = "区域录制没有收到屏幕画面：屏幕镜像的帧没有进入裁剪层"
+                                + "（getTimestamp() 一直为 0），本次录制已停止，不会产出黑片。"
+                                + "请重试；若一直如此请改用全屏录制。[" + st + "]";
+                        note("crop watchdog：上游无帧（getTimestamp 恒 0） " + st);
+                        stopRequested = true;
+                    }
                     // 区域录制：2.5 秒还一帧都没进编码器，就带统计信息提前失败，
                     // 别等它录出一段空文件
                     CropRenderer cr0 = cropRenderer;
-                    if (!eosSent && cropActive && cr0 != null && vFrames == 0
-                            && abortReason == null
+                    if (!eosSent && abortReason == null && cropActive && cr0 != null && vFrames == 0
                             && SystemClock.elapsedRealtime() - startWall > 2500) {
                         if (cr0.frames() == 0) {
                             String st = cr0.stats();
                             abortReason = "区域录制没有产生画面（" + st + "）";
                             note("crop watchdog：渲染层零帧 " + st);
-                            stopRequested = true;
-                        } else if (cr0.incoming() == 0) {
-                            String st = cr0.stats();
-                            abortReason = "区域录制没有收到屏幕画面（" + st
-                                    + "）：屏幕镜像没往裁剪层送帧";
-                            note("crop watchdog：上游零帧 " + st);
                             stopRequested = true;
                         }
                     }
@@ -1387,7 +1393,7 @@ public class RecorderEngine {
             }
             long avg = all / (gw * gh);
             note("crop 成片自检 首帧亮度(4x4)=" + sb + " 平均=" + avg
-                    + (avg <= 3 ? " ← 整帧全黑，裁剪链路还是没出画面" : ""));
+                    + (avg <= 3 ? " ← 整帧全黑（取样或着色器没出画面）" : ""));
             bm.recycle();
         } catch (Throwable t) {
             note("crop 成片自检失败：" + t.getClass().getSimpleName()

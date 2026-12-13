@@ -104,3 +104,23 @@
   引擎在 2.5 秒仍无画面时提前失败，不再录出一段空白
 - 全屏录制链路保持原样（区域未启用时不做任何额外工作）
 - 修复更新日志弹窗首行换行显示成字面 `\n`
+
+## v9.77
+- **区域录制全黑真正修好（根因：着色器用了错的采样器）**：`CropRenderer` 绑定的是
+  `GL_TEXTURE_EXTERNAL_OES` 外部纹理，片元着色器却声明成普通 `uniform sampler2D uTex`。
+  编译/链接/`glGetError` 全部正常，但 Adreno 驱动对这种「普通 sampler 采 OES 纹理」的
+  采样结果恒为 0 → 帧一直在到、编码器一直有输入、成片整帧全黑。v9.76 的
+  `uTx` 变换矩阵不是黑屏原因（真机日志里 transform 是单位矩阵、采样坐标本来就对）
+- 着色器改为 `#extension GL_OES_EGL_image_external : require` +
+  `uniform samplerExternalOES uTex`（扩展指令必须是 shader 第一行）
+- **transform 矩阵改为每帧刷新**：原来只在「第一次 `updateTexImage`」时抓一次，
+  那会儿可能还没有任何帧（`getTimestamp()` 返回 0），抓到的是单位矩阵并被永久锁死
+- **「来帧」计数修正**：`getTimestamp() == 0` 表示上游从没送过帧，不再算作新帧；
+  统计项改名为「真新帧」，只按时间戳变化计数
+- **上游无帧判定**：`getTimestamp()` 连续 1.5 秒为 0 即判定上游无帧，写入引擎日志；
+  视频线程 watchdog 在 2.5 秒时以明确中文错误中止本次录制（「区域录制没有收到屏幕画面…」），
+  不再产出黑片
+- 新增诊断：`setDefaultBufferSize` 的实际尺寸、`updateTexImage` 前后两次 `getTimestamp`、
+  首帧 transform（带 buf 尺寸）、每 500ms 心跳里的「本次真新帧 +N/update N 次」与累计统计
+- 关于页更新日志里 v9.76 那行字面 `\n` 修正为真换行
+- 全屏录制链路不变；未动色彩/码率/Level 设置

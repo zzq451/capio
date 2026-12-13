@@ -33,9 +33,11 @@ import java.util.concurrent.TimeUnit;
  *       也会牺牲锐度。</li>
  *   <li>EGL 配置带上 EGL_RECORDABLE_ANDROID：MediaCodec 的输入面在不少机型上只认这种配置，
  *       缺了它 eglSwapBuffers 会一直失败（画面进不去编码器）。</li>
- *   <li>每一步都单独计数并写日志：上游来帧（cb）、updateTexImage（upd）、
- *       真正送进编码器的帧（frames）、异常次数与最后一次错误原文。
+ *   <li>每一步都单独计数并写日志：上游真新帧（时间戳变化）、updateTexImage、回调次数、
+ *       真正送进编码器的帧、异常次数与最后一次错误原文。
  *       零帧时用户看 diag 就能判断卡在哪一层。</li>
+ *   <li><b>OES 纹理必须用 samplerExternalOES</b>（v9.77 修的就是这条）：写成普通
+ *       sampler2D 时驱动不报错、采样恒为黑。</li>
  * </ul>
  */
 public class CropRenderer {
@@ -63,13 +65,19 @@ public class CropRenderer {
      * 片元着色器：先按 uCrop 在「屏幕坐标（y 向下）」里取区域，再换成 GL 的 y 向上，
      * 最后乘 SurfaceTexture.getTransformMatrix() 的 uTx 才能落到真正的采样坐标。
      *
-     * <p>少这一步就会全黑：VirtualDisplay 生产的是整屏缓冲，OES 纹理的采样空间不是
-     * 「屏幕 0..1」，必须经过 transform（它包含 crop 与朝向）才映射得对。
+     * <p><b>v9.77 黑屏根因</b>：这里绑的是 <code>GL_TEXTURE_EXTERNAL_OES</code>，
+     * 必须用 <code>samplerExternalOES</code> 采样，并且着色器第一行要有
+     * <code>#extension GL_OES_EGL_image_external : require</code>。
+     * 之前写成普通的 <code>sampler2D</code>：编译能过、链接能过、glGetError 也是 0，
+     * 但 Adreno 驱动对「普通 sampler 采 OES 纹理」的采样结果是 <b>恒等于 0（纯黑）</b>，
+     * 于是帧一直在到、编码器一直有输入、成片却整帧全黑（v9.76 真机日志就是这样：
+     * 回调=73 / update=736 / 送编码器=88，首帧亮度却全是 0）。
      */
     private static final String FS =
-            "precision mediump float;\n"
+            "#extension GL_OES_EGL_image_external : require\n"
+          + "precision mediump float;\n"
           + "varying vec2 vTex;\n"
-          + "uniform sampler2D uTex;\n"
+          + "uniform samplerExternalOES uTex;\n"
           + "uniform vec4 uCrop;\n"     // x, y, w, h（0..1，y 从屏幕顶部算）
           + "uniform mat4 uTx;\n"       // SurfaceTexture.getTransformMatrix()
           + "void main() {\n"
@@ -123,12 +131,17 @@ public class CropRenderer {
 
     /** 渲染线程写、别的线程读的计数：一律 volatile，否则读到的可能永远是最初的 0 */
     private volatile long cbCount;      // onFrameAvailable 回调次数（仅作诊断，渲染不依赖它）
-    private volatile long arriveCount;  // 真的收到新帧的次数（时间戳变化）
+    private volatile long arriveCount;  // 真的收到新帧的次数（timestamp 变化且非 0）
     private volatile long updCalls;     // updateTexImage 调用次数
     private volatile long frameCount;   // 真正画完并 swap 进编码器的帧
     private volatile long errCount;     // 渲染异常次数
     private volatile long glErrCount;   // GL 错误码次数
     private volatile String lastError = "";
+    /** 上游（VirtualDisplay → SurfaceTexture）长期没有真帧：由 RecorderEngine 据此报明确错误 */
+    private volatile boolean upstreamSilent;
+    /** 第一次调用 updateTexImage 的墙钟时间，用于「多久没真帧」的判定 */
+    private long firstUpdMs = -1;
+    private int tsLogged;
     private long lastSeenTs = Long.MIN_VALUE;
 
     public CropRenderer(float x, float y, float w, float h,
@@ -162,10 +175,22 @@ public class CropRenderer {
         return arriveCount;
     }
 
+    /**
+     * 上游是否已被判定「完全没有画面」。
+     *
+     * <p>判据是 {@link SurfaceTexture#getTimestamp()}：它表示「最近一次成功 updateTexImage
+     * 的那块缓冲被生产出来的时间」，<b>没有帧时恒为 0</b>。onFrameAvailable 回调次数不算数
+     * （回调可能重复、也可能只是排队信号），只有时间戳变化才是真的新帧。
+     */
+    public boolean upstreamSilent() {
+        return upstreamSilent;
+    }
+
     /** 一行统计，用于引擎日志与失败文案 */
     public String stats() {
-        String s = "来帧=" + arriveCount + " 回调=" + cbCount + " update=" + updCalls
+        String s = "真新帧=" + arriveCount + " 回调=" + cbCount + " update=" + updCalls
                 + " 送编码器=" + frameCount + " 异常=" + errCount + " gl=" + glErrCount;
+        if (upstreamSilent && arriveCount == 0) s += "（getTimestamp 一直 0：上游无帧）";
         if (lastError != null && lastError.length() > 0) s += " 最后错误：" + lastError;
         return s;
     }
@@ -253,6 +278,8 @@ public class CropRenderer {
         long lastBeat = 0;
         int beats = 0;
         long lastSwapAt = 0;
+        long beatArrive = 0;
+        long beatUpd = 0;
         int waitMs = (int) Math.max(4, Math.min(20, intervalMs));
         try {
             while (running) {
@@ -266,21 +293,40 @@ public class CropRenderer {
                 boolean fresh = false;
                 long ts = 0;
                 try {
+                    // 前后各读一次时间戳：getTimestamp()==0 就是「没有任何帧」的铁证
+                    long tsBefore = surfaceTexture.getTimestamp();
                     surfaceTexture.updateTexImage();
                     updCalls++;
                     ts = surfaceTexture.getTimestamp();
-                    if (ts != lastSeenTs) {
+                    if (updCalls <= 8) {
+                        note("crop updateTexImage #" + updCalls + " ts前=" + tsBefore
+                                + " ts后=" + ts);
+                    }
+                    if (firstUpdMs < 0) firstUpdMs = SystemClock.elapsedRealtime();
+                    // ts==0 表示「上游从来没送过帧」，不能算作新帧（v9.76 的「来帧」就是这么误判的）
+                    if (ts != 0 && ts != lastSeenTs) {
                         lastSeenTs = ts;
                         arriveCount++;
                         fresh = true;
+                        // transform 每帧都刷：首帧可能读在「还没来帧」的时刻（ts=0），
+                        // 那时拿到的是单位矩阵，不能用它锁死后面的采样
+                        float[] m = new float[16];
+                        surfaceTexture.getTransformMatrix(m);
+                        System.arraycopy(m, 0, txMatrix, 0, 16);
+                        txReady = true;
                         if (!transformLogged) {
                             transformLogged = true;
-                            float[] m = new float[16];
-                            surfaceTexture.getTransformMatrix(m);
-                            System.arraycopy(m, 0, txMatrix, 0, 16);
-                            txReady = true;
-                            note("crop 首帧 transform16=[" + join(m) + "] ts=" + ts);
+                            note("crop 首帧 transform16=[" + join(m) + "] ts=" + ts
+                                    + "（buf=" + bufW + "x" + bufH + "）");
                         }
+                    }
+                    // 1.5 秒还一个真帧都没有：直接判定上游无帧，别等录完再发现是黑片
+                    if (arriveCount == 0 && !upstreamSilent
+                            && SystemClock.elapsedRealtime() - firstUpdMs > 1500) {
+                        upstreamSilent = true;
+                        note("crop 上游无帧：updateTexImage 已调用 " + updCalls
+                                + " 次，getTimestamp() 一直是 0（回调=" + cbCount
+                                + "）→ 屏幕镜像没往这块 SurfaceTexture 送有效缓冲");
                     }
                 } catch (Throwable t) {
                     errCount++;
@@ -322,14 +368,22 @@ public class CropRenderer {
                 }
 
                 // 心跳放在 continue 之前：没画出帧的时候也要能看见卡在哪
+                // v9.77：心跳固定 500ms 一次（前 60 次），并且带「本 500ms 真新帧」计数
                 long t2 = SystemClock.elapsedRealtime();
-                long beatEvery = (beats < 8) ? 1000 : 3000;
-                if (beats < 40 && t2 - lastBeat >= beatEvery) {
+                long beatEvery = 500;
+                if (beats < 60 && t2 - lastBeat >= beatEvery) {
+                    long dArrive = arriveCount - beatArrive;
+                    long dUpd = updCalls - beatUpd;
+                    beatArrive = arriveCount;
+                    beatUpd = updCalls;
                     lastBeat = t2;
                     beats++;
-                    note("crop 心跳 " + (t2 - startWall) + "ms " + stats()
+                    note("crop 心跳 " + (t2 - startWall) + "ms 真新帧+" + dArrive + "/" + dUpd
+                            + "次update 累计" + stats()
                             + " pts=" + (lastPtsNs / 1000000) + "ms"
-                            + (drew ? "" : "（本轮无帧）"));
+                            + (dArrive == 0 ? "（本次无真新帧）" : "")
+                            + (upstreamSilent && arriveCount == 0 ? " ← 上游无帧" : "")
+                            + (drew ? "" : "（本轮未绘制）"));
                 }
             }
         } finally {
@@ -466,7 +520,7 @@ public class CropRenderer {
                     + " uTex=" + uTex + " uCrop=" + uCrop + " uTx=" + uTx);
         }
         note("crop 着色器 ok aPos=" + aPos + " aTex=" + aTex + " uTex=" + uTex
-                + " uCrop=" + uCrop + " uTx=" + uTx);
+                + " uCrop=" + uCrop + " uTx=" + uTx + "（uTex=samplerExternalOES）");
         vertexBuf = floats(new float[]{-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f});
         texBuf = floats(new float[]{0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f});   // 上下翻转
 
@@ -477,6 +531,8 @@ public class CropRenderer {
         surfaceTexture = new SurfaceTexture(texId);
         // 缓冲区尺寸跟着 VirtualDisplay 的整屏尺寸走（不是裁剪后的尺寸）
         surfaceTexture.setDefaultBufferSize(bufW, bufH);
+        note("crop SurfaceTexture setDefaultBufferSize=" + bufW + "x" + bufH
+                + "（镜像整屏，编码器输出面=" + outW + "x" + outH + "）");
         surfaceTexture.setOnFrameAvailableListener(new SurfaceTexture.OnFrameAvailableListener() {
             @Override public void onFrameAvailable(SurfaceTexture st) {
                 cbCount++;
