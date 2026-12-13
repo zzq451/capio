@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Capio</string>
+    <string name="acc_desc">在录屏里显示点按位置。只对能识别的界面控件生效，游戏内的滑动不会显示。</string>
+</resources>

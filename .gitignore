@@ -1,0 +1,10 @@
+build/
+*.apk
+*.zip
+.gradle/
+local.properties
+.idea/
+*.iml
+captures/
+.DS_Store
+preview/

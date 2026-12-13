@@ -1,0 +1,701 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/bg"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="6dp">
+
+        <View
+            android:id="@+id/liveDot"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:layout_marginRight="9dp"
+            android:background="@drawable/dot_idle" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/app_name"
+            android:textColor="@color/text"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:letterSpacing="-0.02" />
+
+        <ImageView
+            android:id="@+id/btnLibrary"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:padding="11dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="视频库"
+            android:src="@drawable/ic_library" />
+
+        <ImageView
+            android:id="@+id/btnNotice"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:padding="11dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更新公告"
+            android:src="@drawable/ic_notice" />
+
+        <ImageView
+            android:id="@+id/btnSettings"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:padding="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="设置"
+            android:src="@drawable/ic_gear" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:scrollbars="none"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:id="@+id/cards"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="10dp">
+
+            <!-- ================= 视频 ================= -->
+            <LinearLayout style="@style/Card">
+
+                <TextView style="@style/SectionTitle" android:text="模式（自动调参）" />
+
+                <RadioGroup android:id="@+id/rgMode" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rModeQuality"
+                        style="@style/OptRow"
+                        android:text="画质" />
+
+                    <RadioButton
+                        android:id="@+id/rModeBalanced"
+                        style="@style/OptRow"
+                        android:text="平衡" />
+
+                    <RadioButton
+                        android:id="@+id/rModeFps"
+                        style="@style/OptRow"
+                        android:text="帧率" />
+
+                    <RadioButton
+                        android:id="@+id/rModeManual"
+                        style="@style/OptRow"
+                        android:text="手动" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvModeHint"
+                    style="@style/Hint" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/stroke" />
+
+                <TextView style="@style/SectionTitle" android:text="屏幕方向" />
+
+                <RadioGroup android:id="@+id/rgOrientation" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rOriAuto"
+                        style="@style/OptRow"
+                        android:text="自动" />
+
+                    <RadioButton
+                        android:id="@+id/rOriPortrait"
+                        style="@style/OptRow"
+                        android:text="竖屏" />
+
+                    <RadioButton
+                        android:id="@+id/rOriLandscape"
+                        style="@style/OptRow"
+                        android:text="横屏" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvOriHint"
+                    style="@style/Hint" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/stroke" />
+
+                <LinearLayout
+                    android:id="@+id/rowResolution"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="分辨率" />
+                    <TextView android:id="@+id/valResolution" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvResRatio"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingLeft="16dp"
+                    android:paddingRight="16dp"
+                    android:paddingBottom="10dp"
+                    android:textColor="@color/text_dim"
+                    android:textSize="12sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/stroke" />
+
+                <LinearLayout
+                    android:id="@+id/rowFps"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="帧率" />
+                    <TextView android:id="@+id/valFps" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/stroke" />
+
+                <LinearLayout
+                    android:id="@+id/rowBitrate"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="码率" />
+                    <TextView android:id="@+id/valBitrate" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/stroke" />
+
+                <LinearLayout
+                    android:id="@+id/rowCodec"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="视频编码" />
+                    <TextView android:id="@+id/valCodec" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+
+                <LinearLayout
+                    android:id="@+id/rowBrMode"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="码率模式" />
+                    <TextView android:id="@+id/valBrMode" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/manualGroup"
+                    android:visibility="gone"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                <TextView style="@style/SectionTitle" android:text="分辨率" />
+
+                <RadioGroup android:id="@+id/rgRes" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rRes480"
+                        style="@style/OptRowSm"
+                        android:text="480P" />
+
+                    <RadioButton
+                        android:id="@+id/rRes720"
+                        style="@style/OptRowSm"
+                        android:text="720P" />
+
+                    <RadioButton
+                        android:id="@+id/rRes1080"
+                        style="@style/OptRowSm"
+                        android:text="1080P" />
+
+                    <RadioButton
+                        android:id="@+id/rRes4k"
+                        style="@style/OptRowSm"
+                        android:text="4K" />
+
+                    <RadioButton
+                        android:id="@+id/rResNative"
+                        style="@style/OptRowSm"
+                        android:text="原始" />
+                </RadioGroup>
+
+                <EditText
+                    android:id="@+id/etResolution"
+                    style="@style/InputText"
+                    android:hint="自定义 宽x高，如 2160x4680（留空用预设）" />
+
+                <TextView
+                    android:id="@+id/tvResHint"
+                    style="@style/Hint" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/stroke" />
+
+                <TextView style="@style/SectionTitle" android:text="帧率" />
+
+                <RadioGroup android:id="@+id/rgFps" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rFps15"
+                        style="@style/OptRowSm"
+                        android:text="15" />
+
+                    <RadioButton
+                        android:id="@+id/rFps24"
+                        style="@style/OptRowSm"
+                        android:text="24" />
+
+                    <RadioButton
+                        android:id="@+id/rFps30"
+                        style="@style/OptRowSm"
+                        android:text="30" />
+
+                    <RadioButton
+                        android:id="@+id/rFps60"
+                        style="@style/OptRowSm"
+                        android:text="60" />
+
+                    <RadioButton
+                        android:id="@+id/rFps90"
+                        style="@style/OptRowSm"
+                        android:text="90" />
+
+                    <RadioButton
+                        android:id="@+id/rFps120"
+                        style="@style/OptRowSm"
+                        android:text="120" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvFpsHint"
+                    style="@style/Hint" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/stroke" />
+
+                <TextView style="@style/SectionTitle" android:text="码率" />
+
+                <RadioGroup android:id="@+id/rgBitrate" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rBr4"
+                        style="@style/OptRowSm"
+                        android:text="4M" />
+
+                    <RadioButton
+                        android:id="@+id/rBr8"
+                        style="@style/OptRowSm"
+                        android:text="8M" />
+
+                    <RadioButton
+                        android:id="@+id/rBr16"
+                        style="@style/OptRowSm"
+                        android:text="16M" />
+
+                    <RadioButton
+                        android:id="@+id/rBr30"
+                        style="@style/OptRowSm"
+                        android:text="30M" />
+
+                    <RadioButton
+                        android:id="@+id/rBr60"
+                        style="@style/OptRowSm"
+                        android:text="60M" />
+
+                    <RadioButton
+                        android:id="@+id/rBr100"
+                        style="@style/OptRowSm"
+                        android:text="100M" />
+                </RadioGroup>
+
+                <EditText
+                    android:id="@+id/etBitrate"
+                    style="@style/Input"
+                    android:hint="自定义码率 kbps，最高 400000（填了以这里为准）" />
+
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/swCfr"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="固定帧率（补重复帧，剪辑软件看到的是直线）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/stroke" />
+
+                <TextView style="@style/SectionTitle" android:text="视频编码" />
+
+                <RadioGroup android:id="@+id/rgCodec" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rCodecAvc"
+                        style="@style/OptRow"
+                        android:text="H.264 / AVC" />
+
+                    <RadioButton
+                        android:id="@+id/rCodecHevc"
+                        style="@style/OptRow"
+                        android:text="H.265 / HEVC" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvCodecHint"
+                    style="@style/Hint" />
+            </LinearLayout>
+
+            <!-- ================= 音频 ================= -->
+            <LinearLayout style="@style/Card">
+
+                <TextView style="@style/SectionTitle" android:text="音频来源" />
+
+                <RadioGroup android:id="@+id/rgAudio" style="@style/GroupCol">
+
+                    <RadioButton
+                        android:id="@+id/rAudioNone"
+                        style="@style/OptCol"
+                        android:text="无音频（只录画面）" />
+
+                    <RadioButton
+                        android:id="@+id/rAudioMic"
+                        style="@style/OptCol"
+                        android:text="麦克风" />
+
+                    <RadioButton
+                        android:id="@+id/rAudioInternal"
+                        style="@style/OptCol"
+                        android:text="系统内部音频" />
+
+                    <RadioButton
+                        android:id="@+id/rAudioBoth"
+                        style="@style/OptCol"
+                        android:text="麦克风 + 系统音频（混音）" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvAudioHint"
+                    style="@style/Hint" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/stroke" />
+
+                <TextView style="@style/SectionTitle" android:text="音频码率" />
+
+                <RadioGroup android:id="@+id/rgAbr" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rAbr64"
+                        style="@style/OptRowSm"
+                        android:text="64k" />
+
+                    <RadioButton
+                        android:id="@+id/rAbr128"
+                        style="@style/OptRowSm"
+                        android:text="128k" />
+
+                    <RadioButton
+                        android:id="@+id/rAbr192"
+                        style="@style/OptRowSm"
+                        android:text="192k" />
+
+                    <RadioButton
+                        android:id="@+id/rAbr256"
+                        style="@style/OptRowSm"
+                        android:text="256k" />
+
+                    <RadioButton
+                        android:id="@+id/rAbr320"
+                        style="@style/OptRowSm"
+                        android:text="320k" />
+                </RadioGroup>
+
+                <TextView style="@style/SectionTitle" android:text="采样率" android:layout_marginTop="12dp" />
+
+                <RadioGroup android:id="@+id/rgSr" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rSr441"
+                        style="@style/OptRow"
+                        android:text="44100 Hz" />
+
+                    <RadioButton
+                        android:id="@+id/rSr48"
+                        style="@style/OptRow"
+                        android:text="48000 Hz" />
+                </RadioGroup>
+
+                <TextView style="@style/SectionTitle" android:text="声道" android:layout_marginTop="12dp" />
+
+                <RadioGroup android:id="@+id/rgCh" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rChMono"
+                        style="@style/OptRow"
+                        android:text="单声道" />
+
+                    <RadioButton
+                        android:id="@+id/rChStereo"
+                        style="@style/OptRow"
+                        android:text="立体声" />
+                </RadioGroup>
+            </LinearLayout>
+
+            <!-- ================= 控制 ================= -->
+            <LinearLayout style="@style/Card">
+
+                <TextView style="@style/SectionTitle" android:text="开始前倒计时" />
+
+                <RadioGroup android:id="@+id/rgDelay" style="@style/GroupRow">
+
+                    <RadioButton
+                        android:id="@+id/rDelay0"
+                        style="@style/OptRow"
+                        android:text="无" />
+
+                    <RadioButton
+                        android:id="@+id/rDelay3"
+                        style="@style/OptRow"
+                        android:text="3 秒" />
+
+                    <RadioButton
+                        android:id="@+id/rDelay5"
+                        style="@style/OptRow"
+                        android:text="5 秒" />
+                </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvDelayHint"
+                    style="@style/Hint" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:background="@color/stroke" />
+
+                <Switch
+                    android:id="@+id/swRootHz"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="录制时强制 120Hz（需 root 或系统设置权限）"
+                    android:textColor="@color/text"
+                    android:textSize="13.5sp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp" />
+
+                <TextView
+                    android:id="@+id/tvRootHint"
+                    style="@style/Hint" />
+
+                <LinearLayout
+                    android:id="@+id/rowSysPerm"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="修改系统设置（免 root）" />
+                    <TextView android:id="@+id/valSysPerm" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/swMuxThread"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:text="写盘线程（防止写文件拖慢编码）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <Switch
+                    android:id="@+id/swBall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:text="悬浮球（录制时显示，点一下停止）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <LinearLayout
+                    android:id="@+id/rowAccDot"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="无障碍" />
+                    <TextView android:id="@+id/valAccDot" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/swAccDot"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:text="无障碍触点（点按显示圆点）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/tvSysHint"
+                    style="@style/Hint"
+                    android:text="提示：强制 120Hz 和系统触摸点依赖系统设置，部分机型（尤其 EMUI）会忽略；无效时改用 Shizuku 或上面的无障碍触点。" />
+
+                <Switch
+                    android:id="@+id/swTouches"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:text="显示触摸点（需 root / Shizuku / 系统设置权限）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <Switch
+                    android:id="@+id/swSplit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:text="自动分段（达到上限自动新建文件）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <LinearLayout
+                    android:id="@+id/rowSplitSize"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="分段大小" />
+                    <TextView android:id="@+id/valSplitSize" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvInfo"
+                style="@style/Hint"
+                android:layout_marginTop="14dp"
+                android:layout_marginLeft="4dp"
+                android:layout_marginRight="4dp" />
+
+            <View
+                android:id="@+id/probeAnim"
+                android:layout_width="60dp"
+                android:layout_height="4dp"
+                android:layout_marginTop="10dp"
+                android:background="@color/text"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnSelfTest"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_stop"
+                android:stateListAnimator="@null"
+                android:text="帧率自检（约 12 秒，测镜像与编码上限）"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvSelfTest"
+                style="@style/Hint"
+                android:layout_marginLeft="4dp"
+                android:layout_marginRight="4dp"
+                android:layout_marginBottom="6dp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@color/bg_bar"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="14dp">
+
+        <TextView
+            android:id="@+id/tvTimer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="72dp"
+            android:layout_marginRight="14dp"
+            android:text="00:00"
+            android:textColor="@color/text_dim"
+            android:textSize="17sp"
+            android:fontFamily="monospace" />
+
+        <Button
+            android:id="@+id/btnRecord"
+            android:layout_width="0dp"
+            android:layout_height="50dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_record"
+            android:stateListAnimator="@null"
+            android:text="开始录制"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

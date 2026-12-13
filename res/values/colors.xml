@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 语义色：全部取自 iOS 深色系统色板 -->
+    <color name="bg">#000000</color>              <!-- systemBackground -->
+    <color name="bg_bar">#000000</color>
+    <color name="card">#1C1C1E</color>            <!-- secondarySystemGroupedBackground -->
+    <color name="card2">#2C2C2E</color>           <!-- tertiarySystemBackground（输入框） -->
+    <color name="stroke">#2E2E30</color>          <!-- 发丝分隔线 -->
+    <color name="text">#FFFFFF</color>            <!-- label -->
+    <color name="text_dim">#99EBEBF5</color>      <!-- secondaryLabel：ARGB，alpha 在前 -->
+    <color name="text_ter">#4DEBEBF5</color>      <!-- tertiaryLabel：ARGB -->
+
+    <!-- 一个颜色只表达一件事 -->
+    <color name="accent">#FFFFFF</color>          <!-- 选中/开关：白（单色） -->
+    <color name="record">#FF453A</color>          <!-- systemRed：只用于录制 -->
+    <color name="accent_dim">#8E2B25</color>
+    <color name="icon_bg">#1C1C1E</color>
+</resources>

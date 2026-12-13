@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <!-- 只做缩放：向齿轮方向收缩，内容全程可见 -->
+    <scale
+        android:duration="260"
+        android:fromXScale="1.0"
+        android:fromYScale="1.0"
+        android:interpolator="@android:anim/accelerate_decelerate_interpolator"
+        android:pivotX="93%"
+        android:pivotY="4%"
+        android:toXScale="0.08"
+        android:toYScale="0.08" />
+    <!-- 只在最后 15% 收一下，避免像素级闪烁 -->
+    <alpha
+        android:duration="40"
+        android:fromAlpha="1.0"
+        android:startOffset="220"
+        android:toAlpha="0.0" />
+</set>
