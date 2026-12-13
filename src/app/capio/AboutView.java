@@ -312,7 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.74 区域录制重写渲染层：全部 EGL 操作搬进渲染线程，"
+                .setMessage("v9.75 区域录制修复黑屏与时长异常（时间戳基准、纹理变换矩阵）\\n"
+                        + "v9.74 区域录制重写渲染层：全部 EGL 操作搬进渲染线程，"
                         + "补 RECORDABLE 配置与整屏缓冲区尺寸，逐步日志可定位卡在哪一层\n"
                         + "v9.73 尝试修复区域录制（EGL 跨线程 makeCurrent）\n"
                         + "v9.72 新增区域录制（上半/下半/左半/右半）\n"

@@ -90,7 +90,9 @@ public class CropRenderer {
     private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
     private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
 
-    private int program, texId, aPos, aTex, uTex, uCrop;
+    private int program, texId, aPos, aTex, uTex, uCrop, uTx;
+    private final float[] txMatrix = new float[16];
+    private boolean txReady;
     private FloatBuffer vertexBuf, texBuf;
     private long startWall;
     private long lastPtsNs;
@@ -255,6 +257,8 @@ public class CropRenderer {
                             transformLogged = true;
                             float[] m = new float[16];
                             surfaceTexture.getTransformMatrix(m);
+                            System.arraycopy(m, 0, txMatrix, 0, 16);
+                            txReady = true;
                             note("crop 首帧到达 transform=[" + round(m[0]) + "," + round(m[5])
                                     + "," + round(m[12]) + "," + round(m[13]) + "] ts=" + ts);
                         }
@@ -309,9 +313,14 @@ public class CropRenderer {
         }
     }
 
+    private long firstTsNs = -1;
+
     private void draw(long tsNs) {
-        // 时间戳必须单调，否则编码器可能把帧当重复帧丢掉
-        long pts = tsNs;
+        // SurfaceTexture 的时间戳是 CLOCK_MONOTONIC 绝对纳秒，必须先减去首帧基准，
+        // 否则编码器拿到的 PTS 巨大，成片时长会被拉长成几十秒（录几秒变 24 秒）
+        if (firstTsNs < 0) firstTsNs = tsNs;
+        long pts = tsNs - firstTsNs;
+        if (pts < 0) pts = 0;
         if (pts <= 0) pts = lastPtsNs + 16000000L;
         if (pts <= lastPtsNs) pts = lastPtsNs + 1000000L;
         lastPtsNs = pts;
@@ -325,6 +334,9 @@ public class CropRenderer {
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId);
         GLES20.glUniform1i(uTex, 0);
         GLES20.glUniform4f(uCrop, cx, cy, cw, ch);
+        if (uTx >= 0 && txReady) {
+            GLES20.glUniformMatrix4fv(uTx, 1, false, txMatrix, 0);
+        }
 
         GLES20.glEnableVertexAttribArray(aPos);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, vertexBuf);
@@ -400,6 +412,7 @@ public class CropRenderer {
         aTex = GLES20.glGetAttribLocation(program, "aTex");
         uTex = GLES20.glGetUniformLocation(program, "uTex");
         uCrop = GLES20.glGetUniformLocation(program, "uCrop");
+        uTx = GLES20.glGetUniformLocation(program, "uTx");
         if (aPos < 0 || aTex < 0 || uTex < 0 || uCrop < 0) {
             throw new RuntimeException("着色器变量没找到 pos=" + aPos + " tex=" + aTex
                     + " uTex=" + uTex + " uCrop=" + uCrop);
