@@ -213,6 +213,19 @@
                     <TextView style="@style/RowChevron" />
                 </LinearLayout>
 
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/stroke" />
+
+                <LinearLayout
+                    android:id="@+id/rowCrop"
+                    style="@style/PickerRow">
+                    <TextView style="@style/RowLabel" android:text="区域录制" />
+                    <TextView android:id="@+id/valCrop" style="@style/RowValue" />
+                    <TextView style="@style/RowChevron" />
+                </LinearLayout>
+
                 <LinearLayout
                     android:id="@+id/manualGroup"
                     android:visibility="gone"

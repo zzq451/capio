@@ -41,6 +41,12 @@ public class RecorderConfig {
     /** 1 = 写盘走独立线程（v9.2 方案） */
     public int muxThread = 0;
 
+    /**
+     * 区域录制：{x, y, w, h}，屏幕像素坐标；null 或长度 &lt; 4 表示全屏。
+     * 放在静态字段上，这样不用改 int[] 配置数组的签名。
+     */
+    public static int[] cropRect = null;
+
     public static final int IDX_W = 0;
     public static final int IDX_H = 1;
     public static final int IDX_DPI = 2;

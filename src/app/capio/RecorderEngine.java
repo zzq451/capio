@@ -20,7 +20,9 @@ import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Display;
 import android.view.Surface;
 
 import java.io.IOException;
@@ -66,6 +68,14 @@ public class RecorderEngine {
     private MediaCodec aCodec;
     private Surface vSurface;
     private VirtualDisplay vDisplay;
+    /** 区域录制渲染层；null = 全屏直通 */
+    private CropRenderer cropRenderer;
+    /** 编码器实际吃下的尺寸（区域模式下是裁剪后尺寸） */
+    private int encW, encH;
+    /** VirtualDisplay 的镜像尺寸（区域模式下是整屏尺寸） */
+    private int vdW, vdH;
+    private int cropPX, cropPY, cropPW, cropPH;
+    private float cropRX, cropRY, cropRW, cropRH;
     private MediaMuxer muxer;
     private ParcelFileDescriptor pfd;
     private Uri outUri;
@@ -126,93 +136,54 @@ public class RecorderEngine {
                 + " muxThread=" + cfg.muxThread);
         createOutputFile();
 
-        // 视频编码器
-        MediaFormat vf = MediaFormat.createVideoFormat(cfg.videoMime(), cfg.width, cfg.height);
-        vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        vf.setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrate);
-        try { vf.setInteger("max-bitrate", cfg.bitrate); } catch (Throwable ignore) { }
-        // 显式抬高 profile / level：低 Level 对码率有硬上限，会挡住高码率
-        try {
-            if (cfg.codec == RecorderConfig.CODEC_HEVC) {
-                vf.setInteger(MediaFormat.KEY_PROFILE,
-                        android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain);
-                vf.setInteger(MediaFormat.KEY_LEVEL,
-                        android.media.MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51);
-            } else {
-                vf.setInteger(MediaFormat.KEY_PROFILE,
-                        android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
-                vf.setInteger(MediaFormat.KEY_LEVEL,
-                        android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51);
-            }
-        } catch (Throwable ignore) { }
-        // 录屏是 BT.709 全范围；不声明的话编码器默认按 BT.601 限制范围写，画面会发灰发闷
-        try {
-            vf.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC);
-            vf.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
-            vf.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
-        } catch (Throwable ignore) { }
-        vf.setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps);
-        vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
-        // 告诉编码器目标工作帧率，让它别自己降频摸鱼
-        try {
-            vf.setInteger(MediaFormat.KEY_OPERATING_RATE, cfg.fps);
-            vf.setInteger(MediaFormat.KEY_PRIORITY, 0);
-        } catch (Throwable ignore) {
-        }
-        // 高通/部分厂商支持：告诉编码器每秒最多喂多少帧，防止队列堆到 OOM
-        try {
-            vf.setInteger("max-fps-to-encoder", cfg.fps);
-        } catch (Throwable ignore) {
-        }
-        try {
-            if (cfg.bitrateMode == 1) {
-                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
-                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ);
-            } else if (cfg.bitrateMode == 2) {
-                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
-                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
-            } else {
-                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
-                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
-            }
-        } catch (Throwable ignore) {
-        }
-        CodecProbe.Plan plan = CodecProbe.plan(cfg.videoMime(), cfg.width, cfg.height, cfg.fps);
-        try {
-            if (plan.codecName != null) {
-                vCodec = MediaCodec.createByCodecName(plan.codecName);
-                Log.i(TAG, "encoder = " + plan.codecName + " hw=" + plan.hardware);
-            } else {
-                vCodec = MediaCodec.createEncoderByType(cfg.videoMime());
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "createByCodecName failed, fallback: " + plan.codecName, t);
-            vCodec = MediaCodec.createEncoderByType(cfg.videoMime());
-        }
-        try {
-            vCodec.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        } catch (Throwable t) {
-            Log.w(TAG, "configure with mode failed, retry VBR", t);
+        // ---- 区域录制：编码器只吃裁剪后的尺寸，VirtualDisplay 仍镜像整屏 ----
+        int[] crop = RecorderConfig.cropRect;
+        boolean cropOn = crop != null && crop.length >= 4 && crop[2] > 1 && crop[3] > 1;
+        int screenW = cfg.width, screenH = cfg.height;
+        if (cropOn) {
+            // 裁剪矩形是屏幕像素坐标，比例必须按真实屏幕算，不能用输出分辨率
             try {
-                vCodec.reset();
-                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
-                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
-                vCodec.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            } catch (Throwable t2) {
-                throw new IOException("编码器配置失败：" + t2.getMessage());
+                DisplayManager dmgr = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+                Display dsp = (dmgr == null) ? null : dmgr.getDisplay(Display.DEFAULT_DISPLAY);
+                DisplayMetrics dm = new DisplayMetrics();
+                if (dsp != null) {
+                    dsp.getRealMetrics(dm);
+                    if (dm.widthPixels > 1 && dm.heightPixels > 1) {
+                        screenW = dm.widthPixels;
+                        screenH = dm.heightPixels;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "real screen size failed", t);
+            }
+            cropPW = Math.max(2, Math.min(crop[2], screenW));
+            cropPH = Math.max(2, Math.min(crop[3], screenH));
+            cropPX = Math.max(0, Math.min(crop[0], screenW - cropPW));
+            cropPY = Math.max(0, Math.min(crop[1], screenH - cropPH));
+            CodecProbe.Plan cp = CodecProbe.plan(cfg.videoMime(), cropPW, cropPH, cfg.fps);
+            encW = (((cp.w > 1) ? cp.w : cropPW)) & ~1;
+            encH = (((cp.h > 1) ? cp.h : cropPH)) & ~1;
+            if (encW < 2 || encH < 2) {
+                cropOn = false;   // 裁剪区域小到编不了，当全屏处理
             }
         }
-        vSurface = vCodec.createInputSurface();
-        note("encoder=" + (plan.codecName == null ? "?" : plan.codecName) + " surface ok");
-        // Android 10+ 的镜像默认 60Hz；这里把生产者帧率意图书上报，尽量把合成率拉上去
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                vSurface.setFrameRate(cfg.fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-                Log.i(TAG, "setFrameRate(" + cfg.fps + ") ok");
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "setFrameRate failed", t);
+        if (cropOn) {
+            cropRX = (float) cropPX / screenW;
+            cropRY = (float) cropPY / screenH;
+            cropRW = (float) cropPW / screenW;
+            cropRH = (float) cropPH / screenH;
+            vdW = screenW;
+            vdH = screenH;
+            note("crop rect=" + cropPX + "," + cropPY + " " + cropPW + "x" + cropPH
+                    + " → enc=" + encW + "x" + encH + "，镜像整屏 " + screenW + "x" + screenH);
+        } else {
+            cropRenderer = null;
+            encW = cfg.width;
+            encH = cfg.height;
+            vdW = cfg.width;
+            vdH = cfg.height;
         }
+        createVideoEncoder(encW, encH);
 
         // 音频编码器 + 采集端
         if (cfg.audio != RecorderConfig.AUDIO_NONE) {
@@ -243,9 +214,35 @@ public class RecorderEngine {
             }
         }
 
-        note("createVirtualDisplay " + cfg.width + "x" + cfg.height + "@" + cfg.dpi);
-        vDisplay = projection.createVirtualDisplay("OBSRec", cfg.width, cfg.height, cfg.dpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, vSurface, null, null);
+        // 区域录制：屏幕镜像先过 CropRenderer 裁剪，再进编码器
+        Surface vdSurface = vSurface;
+        if (cropOn) {
+            try {
+                CropRenderer cr = new CropRenderer(cropRX, cropRY, cropRW, cropRH, encW, encH);
+                cr.start(vSurface);
+                Surface in = cr.getInputSurface();
+                if (in == null) throw new IOException("CropRenderer 没有产出输入面");
+                cropRenderer = cr;
+                vdSurface = in;
+                note("crop renderer ok " + encW + "x" + encH + " uv="
+                        + cropRX + "," + cropRY + "," + cropRW + "," + cropRH);
+            } catch (Throwable t) {
+                // 裁剪渲染起不来也不能让整场录制失败：退回全屏
+                Log.e(TAG, "crop renderer start failed, fallback full screen", t);
+                note("区域渲染启动失败，回退全屏：" + t);
+                if (cropRenderer != null) {
+                    try { cropRenderer.stop(); } catch (Throwable ignore) { }
+                    cropRenderer = null;
+                }
+                vdSurface = rebuildFullscreenEncoder();
+                cropOn = false;
+            }
+        }
+
+        note("createVirtualDisplay " + vdW + "x" + vdH + "@" + cfg.dpi
+                + (cropOn ? "（裁剪 " + encW + "x" + encH + "）" : ""));
+        vDisplay = projection.createVirtualDisplay("OBSRec", vdW, vdH, cfg.dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, vdSurface, null, null);
 
         try {
             if (Build.VERSION.SDK_INT >= 30 && vSurface != null) {
@@ -312,11 +309,120 @@ public class RecorderEngine {
         finishUp();
     }
 
+    /** 区域渲染失败时的兜底：视频编码器按整屏尺寸重建，继续全屏录制 */
+    private Surface rebuildFullscreenEncoder() throws IOException {
+        try { if (vCodec != null) vCodec.stop(); } catch (Throwable t) { }
+        try { if (vCodec != null) vCodec.release(); } catch (Throwable t) { }
+        vCodec = null;
+        try { if (vSurface != null) vSurface.release(); } catch (Throwable t) { }
+        vSurface = null;
+        encW = cfg.width;
+        encH = cfg.height;
+        vdW = cfg.width;
+        vdH = cfg.height;
+        note("fallback encoder " + encW + "x" + encH);
+        createVideoEncoder(encW, encH);
+        vCodec.start();
+        return vSurface;
+    }
+
     private void releaseDisplay() {
         if (vDisplay != null) {
             try { vDisplay.release(); } catch (Throwable t) { Log.w(TAG, "vd release", t); }
             vDisplay = null;
         }
+    }
+
+
+    /** 按给定尺寸搭视频编码器：configure + 输入面。区域模式与全屏回退都走这里 */
+    private void createVideoEncoder(int w, int h) throws IOException {
+        MediaFormat vf = MediaFormat.createVideoFormat(cfg.videoMime(), w, h);
+        vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        vf.setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrate);
+        try { vf.setInteger("max-bitrate", cfg.bitrate); } catch (Throwable ignore) { }
+        // 显式抬高 profile / level：低 Level 对码率有硬上限，会挡住高码率
+        try {
+            if (cfg.codec == RecorderConfig.CODEC_HEVC) {
+                vf.setInteger(MediaFormat.KEY_PROFILE,
+                        android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain);
+                vf.setInteger(MediaFormat.KEY_LEVEL,
+                        android.media.MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51);
+            } else {
+                vf.setInteger(MediaFormat.KEY_PROFILE,
+                        android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
+                vf.setInteger(MediaFormat.KEY_LEVEL,
+                        android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51);
+            }
+        } catch (Throwable ignore) { }
+        // 录屏是 BT.709 全范围；不声明的话编码器默认按 BT.601 限制范围写，画面会发灰发闷
+        try {
+            vf.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC);
+            vf.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            vf.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+        } catch (Throwable ignore) { }
+        vf.setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps);
+        vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        // 告诉编码器目标工作帧率，让它别自己降频摸鱼
+        try {
+            vf.setInteger(MediaFormat.KEY_OPERATING_RATE, cfg.fps);
+            vf.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        } catch (Throwable ignore) {
+        }
+        // 高通/部分厂商支持：告诉编码器每秒最多喂多少帧，防止队列堆到 OOM
+        try {
+            vf.setInteger("max-fps-to-encoder", cfg.fps);
+        } catch (Throwable ignore) {
+        }
+        try {
+            if (cfg.bitrateMode == 1) {
+                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ);
+            } else if (cfg.bitrateMode == 2) {
+                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+            } else {
+                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+            }
+        } catch (Throwable ignore) {
+        }
+        CodecProbe.Plan plan = CodecProbe.plan(cfg.videoMime(), w, h, cfg.fps);
+        try {
+            if (plan.codecName != null) {
+                vCodec = MediaCodec.createByCodecName(plan.codecName);
+                Log.i(TAG, "encoder = " + plan.codecName + " hw=" + plan.hardware);
+            } else {
+                vCodec = MediaCodec.createEncoderByType(cfg.videoMime());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "createByCodecName failed, fallback: " + plan.codecName, t);
+            vCodec = MediaCodec.createEncoderByType(cfg.videoMime());
+        }
+        try {
+            vCodec.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        } catch (Throwable t) {
+            Log.w(TAG, "configure with mode failed, retry VBR", t);
+            try {
+                vCodec.reset();
+                vf.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+                vCodec.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            } catch (Throwable t2) {
+                throw new IOException("编码器配置失败：" + t2.getMessage());
+            }
+        }
+        vSurface = vCodec.createInputSurface();
+        note("encoder=" + (plan.codecName == null ? "?" : plan.codecName) + " surface ok");
+        // Android 10+ 的镜像默认 60Hz；这里把生产者帧率意图书上报，尽量把合成率拉上去
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                vSurface.setFrameRate(cfg.fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                Log.i(TAG, "setFrameRate(" + cfg.fps + ") ok");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "setFrameRate failed", t);
+        }
+
     }
 
     // ------------------------------------------------------------- 输出文件
@@ -625,7 +731,7 @@ public class RecorderEngine {
                             && SystemClock.elapsedRealtime() - startWall > 3000) {
                         // configure 成功但一帧都不吐：这组分辨率/帧率编码器吃不下
                         vErr = "编码器 3 秒内没有输出任何帧，"
-                                + cfg.width + "×" + cfg.height + "@" + cfg.fps
+                                + encW + "×" + encH + "@" + cfg.fps
                                 + " 这组参数可能不被支持";
                         abortReason = vErr;
                         stopRequested = true;
@@ -1072,6 +1178,13 @@ public class RecorderEngine {
         boolean ok;
 
         releaseDisplay();
+
+        // 先停裁剪渲染层（它往编码器面里画），再stop编码器
+        if (cropRenderer != null) {
+            try { cropRenderer.stop(); } catch (Throwable t) { Log.w(TAG, "crop renderer stop", t); }
+            note("crop frames=" + cropRenderer.frames());
+            cropRenderer = null;
+        }
 
         try { if (vCodec != null) vCodec.stop(); } catch (Throwable t) { }
         try { if (vCodec != null) vCodec.release(); } catch (Throwable t) { }

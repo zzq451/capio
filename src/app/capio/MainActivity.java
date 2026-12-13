@@ -134,6 +134,12 @@ public class MainActivity extends Activity {
     private int splitSizeIdx = 0;
     private static final int[] SPLIT_MB = {100, 256, 512, 1024};
     private static final String[] SPLIT_LABEL = {"100 MB", "256 MB", "512 MB", "1 GB"};
+    private View rowCrop;
+    private TextView valCrop;
+    /** 0=全屏 1=上半 2=下半 3=左半 4=右半 */
+    private int cropMode = 0;
+    private static final String[] CROP_LABEL =
+            {"全屏", "上半屏", "下半屏", "左半屏", "右半屏"};
     private View probeAnim;
     private TextView tvRootHint;
     private TextView tvModeHint;
@@ -345,6 +351,8 @@ public class MainActivity extends Activity {
         rowBrMode = findViewById(R.id.rowBrMode);
         valBrMode = (TextView) findViewById(R.id.valBrMode);
         rowSplitSize = findViewById(R.id.rowSplitSize);
+        rowCrop = findViewById(R.id.rowCrop);
+        valCrop = (TextView) findViewById(R.id.valCrop);
 
         rowSysPerm = findViewById(R.id.rowSysPerm);
         valSysPerm = (TextView) findViewById(R.id.valSysPerm);
@@ -496,6 +504,9 @@ public class MainActivity extends Activity {
         });
         rowSplitSize.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showPicker(4); }
+        });
+        rowCrop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPicker(6); }
         });
         rowAccDot.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -857,6 +868,7 @@ public class MainActivity extends Activity {
                     .putBoolean("accDot", swAccDot.isChecked())
                     .putBoolean("muxThread", swMuxThread.isChecked())
                     .putInt("splitIdx", splitSizeIdx)
+                    .putInt("cropMode", cropMode)
                     .apply();
         } catch (Throwable ignore) {
         }
@@ -891,6 +903,8 @@ public class MainActivity extends Activity {
             swAccDot.setChecked(p.getBoolean("accDot", false));
             swMuxThread.setChecked(p.getBoolean("muxThread", false));
             splitSizeIdx = Math.max(0, Math.min(SPLIT_MB.length - 1, p.getInt("splitIdx", 0)));
+            cropMode = Math.max(0, Math.min(CROP_LABEL.length - 1, p.getInt("cropMode", 0)));
+            applyCrop();
         } catch (Throwable ignore) {
         }
     }
@@ -925,6 +939,8 @@ public class MainActivity extends Activity {
         swMuxThread.setChecked(false);
         swMuxThread.setVisibility(View.GONE);
         splitSizeIdx = 0;
+        cropMode = 0;
+        applyCrop();
         updateInfo();
         Toast.makeText(this, "已恢复默认参数", Toast.LENGTH_SHORT).show();
     }
@@ -970,6 +986,12 @@ public class MainActivity extends Activity {
                 items = new String[]{"可变码率 VBR（省体积）", "恒定码率 CBR（码率给足）", "画质优先 CQ"};
                 checked = brMode;
                 anchor = rowBrMode;
+                break;
+            case 6:
+                title = "区域录制";
+                items = CROP_LABEL;
+                checked = cropMode;
+                anchor = rowCrop;
                 break;
             default:
                 title = "分段大小";
@@ -1459,11 +1481,37 @@ public class MainActivity extends Activity {
             case 5:
                 brMode = which;
                 break;
+            case 6:
+                cropMode = Math.max(0, Math.min(CROP_LABEL.length - 1, which));
+                applyCrop();
+                break;
             default:
                 splitSizeIdx = Math.max(0, Math.min(SPLIT_MB.length - 1, which));
                 break;
         }
         updateInfo();
+    }
+
+    /**
+     * 把「区域录制」选择落到引擎读取的静态字段上。
+     * 屏幕像素坐标 {x, y, w, h}；全屏时置 null（引擎走原来的直通逻辑）。
+     */
+    private void applyCrop() {
+        RecorderConfig.cropRect = cropRectFor(cropMode);
+    }
+
+    private int[] cropRectFor(int mode) {
+        if (mode <= 0) return null;
+        int w = even(screenW);
+        int h = even(screenH);
+        int halfW = even(w / 2);
+        int halfH = even(h / 2);
+        switch (mode) {
+            case 1:  return new int[]{0, 0, w, halfH};                    // 上半
+            case 2:  return new int[]{0, h - halfH, w, halfH};            // 下半
+            case 3:  return new int[]{0, 0, halfW, h};                    // 左半
+            default: return new int[]{w - halfW, 0, halfW, h};            // 右半
+        }
     }
 
     private void askCustomResolution() {
@@ -1599,6 +1647,11 @@ public class MainActivity extends Activity {
             valSplitSize.setText(SPLIT_LABEL[splitSizeIdx]);
             rowSplitSize.setEnabled(swSplit.isChecked());
             rowSplitSize.setAlpha(swSplit.isChecked() ? 1f : 0.45f);
+        }
+        if (valCrop != null) {
+            int[] cr = cropRectFor(cropMode);
+            valCrop.setText(cr == null ? CROP_LABEL[0]
+                    : CROP_LABEL[cropMode] + " " + cr[2] + "×" + cr[3]);
         }
         boolean enabled = !autoMode();
         for (View v : new View[]{rowResolution, rowFps, rowBitrate, rowCodec}) {
