@@ -40,7 +40,7 @@ public class RecorderEngine {
 
     public static String lastRunLog = "";
     private final StringBuilder runLog = new StringBuilder();
-    private void note(String s) {
+    private synchronized void note(String s) {
         runLog.append('[').append(SystemClock.elapsedRealtime() - startWall).append("ms] ")
               .append(s).append('\n');
         if (runLog.length() > 4000) {
@@ -70,6 +70,12 @@ public class RecorderEngine {
     private VirtualDisplay vDisplay;
     /** 区域录制渲染层；null = 全屏直通 */
     private CropRenderer cropRenderer;
+    /** 本次是否真的在跑区域录制（回退全屏后置 false） */
+    private volatile boolean cropActive;
+    /** 收尾时保存的裁剪渲染统计，用于零帧判定与错误文案 */
+    private long cropFramesFinal;
+    private long cropUpstreamFinal;
+    private String cropStatsFinal = "";
     /** 编码器实际吃下的尺寸（区域模式下是裁剪后尺寸） */
     private int encW, encH;
     /** VirtualDisplay 的镜像尺寸（区域模式下是整屏尺寸） */
@@ -218,14 +224,21 @@ public class RecorderEngine {
         Surface vdSurface = vSurface;
         if (cropOn) {
             try {
-                CropRenderer cr = new CropRenderer(cropRX, cropRY, cropRW, cropRH, encW, encH);
+                // 缓冲区用整屏尺寸，编码器尺寸只决定输出面大小
+                CropRenderer cr = new CropRenderer(cropRX, cropRY, cropRW, cropRH,
+                        encW, encH, vdW, vdH, cfg.fps, new CropRenderer.Reporter() {
+                            @Override public void note(String s) { note(s); }
+                        });
                 cr.start(vSurface);
                 Surface in = cr.getInputSurface();
                 if (in == null) throw new IOException("CropRenderer 没有产出输入面");
                 cropRenderer = cr;
+                cropActive = true;
                 vdSurface = in;
                 note("crop renderer ok " + encW + "x" + encH + " uv="
                         + cropRX + "," + cropRY + "," + cropRW + "," + cropRH);
+                Log.i(TAG, "crop renderer ok " + encW + "x" + encH
+                        + " buf=" + vdW + "x" + vdH);
             } catch (Throwable t) {
                 // 裁剪渲染起不来也不能让整场录制失败：退回全屏
                 Log.e(TAG, "crop renderer start failed, fallback full screen", t);
@@ -234,6 +247,7 @@ public class RecorderEngine {
                     try { cropRenderer.stop(); } catch (Throwable ignore) { }
                     cropRenderer = null;
                 }
+                cropActive = false;
                 vdSurface = rebuildFullscreenEncoder();
                 cropOn = false;
             }
@@ -727,6 +741,25 @@ public class RecorderEngine {
                     }
                 } else if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (eosSent && SystemClock.elapsedRealtime() > eosDeadline) break;
+                    // 区域录制：2.5 秒还一帧都没进编码器，就带统计信息提前失败，
+                    // 别等它录出一段空文件
+                    CropRenderer cr0 = cropRenderer;
+                    if (!eosSent && cropActive && cr0 != null && vFrames == 0
+                            && abortReason == null
+                            && SystemClock.elapsedRealtime() - startWall > 2500) {
+                        if (cr0.frames() == 0) {
+                            String st = cr0.stats();
+                            abortReason = "区域录制没有产生画面（" + st + "）";
+                            note("crop watchdog：渲染层零帧 " + st);
+                            stopRequested = true;
+                        } else if (cr0.incoming() == 0) {
+                            String st = cr0.stats();
+                            abortReason = "区域录制没有收到屏幕画面（" + st
+                                    + "）：屏幕镜像没往裁剪层送帧";
+                            note("crop watchdog：上游零帧 " + st);
+                            stopRequested = true;
+                        }
+                    }
                     if (!eosSent && vFrames == 0
                             && SystemClock.elapsedRealtime() - startWall > 3000) {
                         // configure 成功但一帧都不吐：这组分辨率/帧率编码器吃不下
@@ -1181,8 +1214,11 @@ public class RecorderEngine {
 
         // 先停裁剪渲染层（它往编码器面里画），再stop编码器
         if (cropRenderer != null) {
+            cropFramesFinal = cropRenderer.frames();
+            cropUpstreamFinal = cropRenderer.incoming();
+            cropStatsFinal = cropRenderer.stats();
             try { cropRenderer.stop(); } catch (Throwable t) { Log.w(TAG, "crop renderer stop", t); }
-            note("crop frames=" + cropRenderer.frames());
+            note("crop frames=" + cropFramesFinal + " " + cropStatsFinal);
             cropRenderer = null;
         }
 
@@ -1226,6 +1262,15 @@ public class RecorderEngine {
 
         try { if (pfd != null) pfd.close(); } catch (Throwable t) { }
         pfd = null;
+
+        // 区域录制没有画面（渲染层零帧，或屏幕镜像根本没送帧）：绝不保存空文件
+        if (cropActive && (cropFramesFinal == 0 || cropUpstreamFinal == 0)) {
+            ok = false;
+            if (vErr == null || vErr.length() == 0) {
+                vErr = "区域录制没有产生任何画面（" + cropStatsFinal
+                        + "），已丢弃空文件；详情见 diag.txt 里的 crop 日志";
+            }
+        }
 
         try {
             ContentResolver cr = ctx.getContentResolver();

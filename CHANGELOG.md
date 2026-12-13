@@ -69,3 +69,20 @@
 - 新增区域录制：上半屏 / 下半屏 / 左半屏 / 右半屏（GL 裁剪渲染层，编码器只吃裁剪后尺寸，屏幕镜像仍是整屏）
 - 全屏模式走原链路，行为与之前完全一致；裁剪渲染启动失败时自动回退全屏，不影响录制
 - 修复更新日志弹窗最上面两行的换行显示成字面 `\n`
+
+## v9.74
+- 区域录制渲染层重写（`CropRenderer`）：
+  - **所有 EGL / GL / SurfaceTexture 操作搬进渲染线程**，包括 `eglInitialize`、建 context、
+    `eglCreateWindowSurface`、建纹理与 `SurfaceTexture`。原来在调用线程建好后跨线程
+    `makeCurrent`，部分机型上会静默失败（不抛异常、零输出）
+  - EGL 配置补 `EGL_RECORDABLE_ANDROID`：MediaCodec 输入面在多数机型上只认这种配置，
+    缺了它 `eglSwapBuffers` 会一直失败（画面进不去编码器）；选不到时自动退回普通配置
+  - `SurfaceTexture.setDefaultBufferSize` 改为 **VirtualDisplay 整屏尺寸**（原来给的是裁剪后尺寸，
+    producer/consumer 尺寸不一致，既可能丢帧也损失锐度）
+  - 逐步日志：初始化每一步、首帧 `getTransformMatrix`、`updateTexImage` / 画 / `swapBuffers`
+    分步异常（含 EGL 错误码原文）、每 500ms 心跳（来帧 / update / 送编码器 / 异常 / gl 错误）
+  - 计数器全部 `volatile`（原来 `frameCount` 非 volatile，跨线程读到的可能永远是 0）
+- 零帧保护：区域录制渲染 0 帧时**不保存空文件**，直接删除并报出统计信息；
+  引擎在 2.5 秒仍无画面时提前失败，不再录出一段空白
+- 全屏录制链路保持原样（区域未启用时不做任何额外工作）
+- 修复更新日志弹窗首行换行显示成字面 `\n`
