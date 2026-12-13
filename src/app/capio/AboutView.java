@@ -144,7 +144,7 @@ public class AboutView extends LinearLayout {
         row("更新日志", "", new OnClickListener() {
             @Override public void onClick(View v) { showChangelog(); }
         });
-        row("开源仓库", "github.com/zzq451/capio", new OnClickListener() {
+        row("项目主页", "查看", new OnClickListener() {
             @Override public void onClick(View v) {
                 try {
                     act.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -312,8 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.68 关于页新增「检查更新」：直连 GitHub Releases，无需服务器\\n"
-                        + "v9.67 发布到 GitHub；关于页可直接跳到仓库\\n"
+                .setMessage("v9.68 关于页新增「检查更新」：有新版直接下载，无需跳转商店\\n"
+                        + "v9.67 关于页新增项目主页入口\\n"
                         + "v9.65 更新日志补全；色彩链路通过 BT.601 标记修正\n"
                         + "v9.64 修复画面发灰/发黑：色彩标记改为 BT.601 与实际编码一致\n"
                         + "v9.62 显式设置 Profile / Level 5.1，码率能到设定值\n"

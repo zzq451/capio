@@ -1243,7 +1243,14 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
         final String cur = versionName();
         UpdateCheck.run(new UpdateCheck.Callback() {
-            @Override public void onResult(String tag, String url, String err) {
+            @Override public void onResult(final String tag, final String url, final String err) {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { handleUpdateResult(tag, url, err); }
+                });
+            }
+
+            private void handleUpdateResult(String tag, String url, String err) {
+                if (isFinishing() || isDestroyed()) return;
                 if (err != null) {
                     Toast.makeText(MainActivity.this, "检查失败：" + err, Toast.LENGTH_LONG).show();
                     return;
@@ -1257,7 +1264,7 @@ public class MainActivity extends Activity {
                 new android.app.AlertDialog.Builder(MainActivity.this)
                         .setTitle("发现新版本 " + tag)
                         .setMessage("当前 v" + cur + " → " + tag)
-                        .setPositiveButton("去下载", new DialogInterface.OnClickListener() {
+                        .setPositiveButton("下载新版", new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int w) {
                                 try {
                                     startActivity(new Intent(Intent.ACTION_VIEW,

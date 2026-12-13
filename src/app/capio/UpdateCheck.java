@@ -41,8 +41,11 @@ public final class UpdateCheck {
                         String body = sb.toString();
                         Matcher m = Pattern.compile("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
                         if (m.find()) tag = m.group(1);
-                        Matcher u = Pattern.compile("\"html_url\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
-                        if (u.find()) url = u.group(1);
+                        Matcher apk = Pattern.compile(
+                                "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"").matcher(body);
+                        Matcher page = Pattern.compile("\"html_url\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
+                        if (apk.find()) url = apk.group(1);
+                        else if (page.find()) url = page.group(1);
                         if (tag == null) err = "解析失败";
                     }
                 } catch (Throwable t) {
