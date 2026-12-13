@@ -1267,7 +1267,8 @@ public class RecorderEngine {
         if (cropActive && (cropFramesFinal == 0 || cropUpstreamFinal == 0)) {
             ok = false;
             if (vErr == null || vErr.length() == 0) {
-                vErr = "区域录制没有产生任何画面（" + cropStatsFinal
+                String st = (cropStatsFinal.length() == 0) ? "渲染层没有启动" : cropStatsFinal;
+                vErr = "区域录制没有产生任何画面（" + st
                         + "），已丢弃空文件；详情见 diag.txt 里的 crop 日志";
             }
         }
