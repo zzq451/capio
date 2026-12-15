@@ -83,6 +83,22 @@
                 android:resource="@xml/acc_service" />
         </service>
 
+        <activity
+            android:name=".CropSelectActivity"
+            android:exported="false"
+            android:theme="@style/QuickStartTheme" />
+
+        <service
+            android:name=".CapioAreaTile"
+            android:exported="true"
+            android:icon="@drawable/ic_crop"
+            android:label="Capio 区域"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".CapioTile"
             android:exported="true"

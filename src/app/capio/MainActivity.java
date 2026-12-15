@@ -57,6 +57,7 @@ import java.io.OutputStream;
 public class MainActivity extends Activity {
 
     private static final int REQ_CAPTURE = 0x51;
+    private static final int REQ_CROP = 0x62;
     private static final int REQ_AUDIO_PERM = 0x52;
     private static final int REQ_NOTIF_PERM = 0x53;
     private static final int REQ_SHIZUKU = 0x54;
@@ -139,7 +140,8 @@ public class MainActivity extends Activity {
     /** 0=全屏 1=上半 2=下半 3=左半 4=右半 */
     private int cropMode = 0;
     private static final String[] CROP_LABEL =
-            {"全屏", "上半屏", "下半屏", "左半屏", "右半屏"};
+            {"全屏", "上半屏", "下半屏", "左半屏", "右半屏", "自定义…"};
+    private int[] cropCustomRect;
     private View probeAnim;
     private TextView tvRootHint;
     private TextView tvModeHint;
@@ -869,6 +871,9 @@ public class MainActivity extends Activity {
                     .putBoolean("muxThread", swMuxThread.isChecked())
                     .putInt("splitIdx", splitSizeIdx)
                     .putInt("cropMode", cropMode)
+                    .putString("cropCustom", cropCustomRect == null ? "" :
+                            cropCustomRect[0] + "," + cropCustomRect[1] + ","
+                                    + cropCustomRect[2] + "," + cropCustomRect[3])
                     .apply();
         } catch (Throwable ignore) {
         }
@@ -904,6 +909,18 @@ public class MainActivity extends Activity {
             swMuxThread.setChecked(p.getBoolean("muxThread", false));
             splitSizeIdx = Math.max(0, Math.min(SPLIT_MB.length - 1, p.getInt("splitIdx", 0)));
             cropMode = Math.max(0, Math.min(CROP_LABEL.length - 1, p.getInt("cropMode", 0)));
+            String cc = p.getString("cropCustom", "");
+            if (cc != null && cc.length() > 0) {
+                String[] parts = cc.split(",");
+                if (parts.length >= 4) {
+                    try {
+                        cropCustomRect = new int[]{Integer.parseInt(parts[0].trim()),
+                                Integer.parseInt(parts[1].trim()),
+                                Integer.parseInt(parts[2].trim()),
+                                Integer.parseInt(parts[3].trim())};
+                    } catch (Throwable ignore) { }
+                }
+            }
             applyCrop();
         } catch (Throwable ignore) {
         }
@@ -940,6 +957,7 @@ public class MainActivity extends Activity {
         swMuxThread.setVisibility(View.GONE);
         splitSizeIdx = 0;
         cropMode = 0;
+        cropCustomRect = null;
         applyCrop();
         updateInfo();
         Toast.makeText(this, "已恢复默认参数", Toast.LENGTH_SHORT).show();
@@ -1482,7 +1500,18 @@ public class MainActivity extends Activity {
                 brMode = which;
                 break;
             case 6:
-                cropMode = Math.max(0, Math.min(CROP_LABEL.length - 1, which));
+                if (which == 5) {
+                    Intent ci = new Intent(MainActivity.this, CropSelectActivity.class);
+                    if (cropCustomRect != null && cropCustomRect.length >= 4) {
+                        ci.putExtra(CropSelectActivity.EXTRA_X, cropCustomRect[0])
+                          .putExtra(CropSelectActivity.EXTRA_Y, cropCustomRect[1])
+                          .putExtra(CropSelectActivity.EXTRA_W, cropCustomRect[2])
+                          .putExtra(CropSelectActivity.EXTRA_H, cropCustomRect[3]);
+                    }
+                    startActivityForResult(ci, REQ_CROP);
+                    return;
+                }
+                cropMode = Math.max(0, Math.min(4, which));
                 applyCrop();
                 break;
             default:
@@ -1510,7 +1539,8 @@ public class MainActivity extends Activity {
             case 1:  return new int[]{0, 0, w, halfH};                    // 上半
             case 2:  return new int[]{0, h - halfH, w, halfH};            // 下半
             case 3:  return new int[]{0, 0, halfW, h};                    // 左半
-            default: return new int[]{w - halfW, 0, halfW, h};            // 右半
+            case 4:  return new int[]{w - halfW, 0, halfW, h};            // 右半
+            default: return cropCustomRect;                              // 自定义
         }
     }
 
@@ -1651,7 +1681,7 @@ public class MainActivity extends Activity {
         if (valCrop != null) {
             int[] cr = cropRectFor(cropMode);
             valCrop.setText(cr == null ? CROP_LABEL[0]
-                    : CROP_LABEL[cropMode] + " " + cr[2] + "×" + cr[3]);
+                    : CROP_LABEL[Math.min(cropMode, CROP_LABEL.length - 1)] + " " + cr[2] + "×" + cr[3]);
         }
         boolean enabled = !autoMode();
         for (View v : new View[]{rowResolution, rowFps, rowBitrate, rowCodec}) {
@@ -2145,6 +2175,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CROP) {
+            if (resultCode == RESULT_OK && data != null) {
+                int x = Math.max(0, data.getIntExtra(CropSelectActivity.EXTRA_X, 0));
+                int y = Math.max(0, data.getIntExtra(CropSelectActivity.EXTRA_Y, 0));
+                int w = Math.max(2, data.getIntExtra(CropSelectActivity.EXTRA_W, 0));
+                int h = Math.max(2, data.getIntExtra(CropSelectActivity.EXTRA_H, 0));
+                cropCustomRect = new int[]{x, y, w, h};
+                cropMode = 5;
+                applyCrop();
+                updateInfo();
+            }
+            return;
+        }
         if (requestCode == REQ_ABOUT) {
             spinGear();
             return;

@@ -23,6 +23,7 @@ public class QuickStartActivity extends Activity {
             return;
         }
         cfg = loadCfg();
+        applyCropFromPrefs();
         if (cfg == null) {
             // 还没保存过参数：退回到正常界面，让用户先设一次
             try {
@@ -39,6 +40,39 @@ public class QuickStartActivity extends Activity {
         } catch (Throwable t) {
             Toast.makeText(this, "无法发起录屏授权：" + t, Toast.LENGTH_SHORT).show();
             finish();
+        }
+    }
+
+    /** 快捷入口开录时也套用已保存的区域设置（与主界面一致） */
+    private void applyCropFromPrefs() {
+        try {
+            android.content.SharedPreferences p =
+                    getSharedPreferences("capio_settings", MODE_PRIVATE);
+            int mode = p.getInt("cropMode", 0);
+            int[] rect = null;
+            if (mode == 5) {
+                String cc = p.getString("cropCustom", "");
+                if (cc != null && cc.length() > 0) {
+                    String[] parts = cc.split(",");
+                    if (parts.length >= 4) {
+                        rect = new int[]{Integer.parseInt(parts[0].trim()),
+                                Integer.parseInt(parts[1].trim()),
+                                Integer.parseInt(parts[2].trim()),
+                                Integer.parseInt(parts[3].trim())};
+                    }
+                }
+            } else if (mode > 0) {
+                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                int w = dm.widthPixels, h = dm.heightPixels;
+                int hw = w / 2, hh = h / 2;
+                if (mode == 1) rect = new int[]{0, 0, w, hh};
+                else if (mode == 2) rect = new int[]{0, h - hh, w, hh};
+                else if (mode == 3) rect = new int[]{0, 0, hw, h};
+                else if (mode == 4) rect = new int[]{w - hw, 0, hw, h};
+            }
+            RecorderConfig.cropRect = rect;
+        } catch (Throwable ignore) {
         }
     }
 
