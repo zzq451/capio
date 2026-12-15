@@ -124,3 +124,27 @@
   首帧 transform（带 buf 尺寸）、每 500ms 心跳里的「本次真新帧 +N/update N 次」与累计统计
 - 关于页更新日志里 v9.76 那行字面 `\n` 修正为真换行
 - 全屏录制链路不变；未动色彩/码率/Level 设置
+
+## v9.78
+- **重写区域录制 GL 管线**（不再继续打补丁）
+- **根因：成片首帧恒黑**——渲染循环一启动就画 `glClear` 后的纯黑画面：
+  `lastSwapAt` 初值为 0，第一轮就满足 `keepAlive`，在 SurfaceTexture 收到第一帧之前
+  已经往编码器送了黑帧；同时 `uTx` 在首帧前还是零矩阵。成片的 PTS=0 关键帧（I 帧）
+  因此永远是黑的，首帧亮度自检恒为 0；而「送编码器」计数照常增长，看起来一切正常
+- 现在**收到第一帧真实画面（`getTimestamp()` 变化且非 0）之前，绝不往编码器送帧**；
+  没有新帧时沿用上一帧重画，保证编码器不断粮
+- GL 管线改为两段：VirtualDisplay → SurfaceTexture(OES) →［pass1 裁剪 + `uTx`］→
+  FBO(RGBA8888，尺寸=编码器输入) →［pass2 sampler2D 贴满］→ 编码器输入面 → swap。
+  编码器收到的是最普通的 2D 纹理，规避 OES 直出输入面的驱动兼容问题
+- 每步检查返回值并带阶段名报错：着色器编译/链接、FBO 完整性、
+  `eglCreateWindowSurface`/`eglMakeCurrent`、`glGetError`（pass1/pass2 分别标出）、
+  `eglPresentationTimeANDROID`、`eglSwapBuffers`；EGL 配置必须
+  `RECORDABLE + RGBA8888 + ES2`，查不到直接报中文错误，不再静默退回
+- **GL 探针**：pass1 后 `glReadPixels` 读 FBO 的 4×4 亮度（首帧 + 每 240 帧），
+  pass2 后读一次编码器面；FBO 有画面而成片黑 = 交换/编码器面问题，FBO 也黑 = OES 采样问题
+- 心跳每 500ms：本次/累计 真新帧、update、draw、swap 成功/失败、异常、GL 错误、
+  最后一次错误、FBO 探针
+- Watchdog：2.5 秒内 swap 成功次数为 0 直接判失败（中文错误，不产黑片）；
+  成片自检同时看首帧与中段，两处都黑则判定全黑，删除文件并报错
+- 纹理坐标清理：uCrop 使用屏幕比例（y 向下），着色器内一次性换到 GL y 向上空间再乘 uTx
+- 未改动 PTS 逻辑、色彩/码率/Level（BT.601 受限范围、CBR、Level 5.1）与全屏录制链路

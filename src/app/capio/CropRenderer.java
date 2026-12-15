@@ -21,23 +21,29 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 区域录制：屏幕画面经 SurfaceTexture 进来，用着色器裁出指定矩形，再送进编码器。
+ * 区域录制渲染层（v9.78 重写）。
  *
- * <p>设计要点（v9.74 重写）：
+ * <p>数据流：VirtualDisplay（整屏 bufW×bufH）→ SurfaceTexture（OES 纹理）
+ * → [pass1] 着色器裁剪 + uTx → FBO（RGBA8888 纹理，尺寸 = 编码器输入 outW×outH）
+ * → [pass2] 普通 2D 纹理贴满 → 编码器输入面（EGL window surface）→ eglSwapBuffers。
+ *
+ * <p>为什么拆成两段：OES 外部纹理直接画到 MediaCodec 输入面时，如果驱动/配置
+ * 有兼容问题，编码器收到的就是黑帧且没有任何报错。先落到自己的 FBO 里，
+ * 就可以用 glReadPixels 直接读出「纹理采样到底有没有画面」，把问题一分为二：
+ * FBO 探针有画面而成片黑 → 问题在编码器面/交换；FBO 探针也是黑 → 问题在
+ * OES 采样或裁剪坐标。同时 pass2 给编码器的是最普通的 sampler2D 纹理。
+ *
+ * <p>关键约定：
  * <ul>
- *   <li><b>所有 EGL / GL / SurfaceTexture 操作都在同一个线程（渲染线程）完成</b>。
- *       EGL 的 display / context / surface 都是线程绑定的，跨线程 makeCurrent 在部分机型上
- *       会静默失败（不抛异常、直接无输出），所以初始化也不在调用线程做。</li>
- *   <li>SurfaceTexture 的缓冲区尺寸用 <b>VirtualDisplay 的整屏尺寸</b>（bufW×bufH），
- *       不是裁剪后的尺寸；用裁剪尺寸会让 producer 与 consumer 尺寸不一致，既可能丢帧，
- *       也会牺牲锐度。</li>
- *   <li>EGL 配置带上 EGL_RECORDABLE_ANDROID：MediaCodec 的输入面在不少机型上只认这种配置，
- *       缺了它 eglSwapBuffers 会一直失败（画面进不去编码器）。</li>
- *   <li>每一步都单独计数并写日志：上游真新帧（时间戳变化）、updateTexImage、回调次数、
- *       真正送进编码器的帧、异常次数与最后一次错误原文。
- *       零帧时用户看 diag 就能判断卡在哪一层。</li>
- *   <li><b>OES 纹理必须用 samplerExternalOES</b>（v9.77 修的就是这条）：写成普通
- *       sampler2D 时驱动不报错、采样恒为黑。</li>
+ *   <li>所有 EGL / GL / SurfaceTexture 操作都在渲染线程内完成；</li>
+ *   <li>EGL 配置必须是 EGL_RECORDABLE_ANDROID + RGBA8888 + ES2，找不到直接报错，
+ *       不再退回不兼容配置；</li>
+ *   <li><b>在收到第一帧真实画面之前，绝不往编码器送帧</b>。
+ *       旧版本 lastSwapAt 初值为 0，第一轮循环就满足 keepAlive 开始画黑帧，
+ *       成片第一帧（PTS=0 的 I 帧）永远是纯黑，首帧亮度自检因此恒为 0；</li>
+ *   <li>同样在拿到第一帧之前，uTx 还是零矩阵（GLSL mat4 uniform 默认全 0），
+ *       采样坐标恒为 (0,0)，所以也不能先画；</li>
+ *   <li>uCrop 为屏幕比例坐标（y 从顶部向下）；着色器里换到 GL 的 y 向上空间再乘 uTx。</li>
  * </ul>
  */
 public class CropRenderer {
@@ -62,37 +68,40 @@ public class CropRenderer {
           + "}\n";
 
     /**
-     * 片元着色器：先按 uCrop 在「屏幕坐标（y 向下）」里取区域，再换成 GL 的 y 向上，
-     * 最后乘 SurfaceTexture.getTransformMatrix() 的 uTx 才能落到真正的采样坐标。
-     *
-     * <p><b>v9.77 黑屏根因</b>：这里绑的是 <code>GL_TEXTURE_EXTERNAL_OES</code>，
-     * 必须用 <code>samplerExternalOES</code> 采样，并且着色器第一行要有
-     * <code>#extension GL_OES_EGL_image_external : require</code>。
-     * 之前写成普通的 <code>sampler2D</code>：编译能过、链接能过、glGetError 也是 0，
-     * 但 Adreno 驱动对「普通 sampler 采 OES 纹理」的采样结果是 <b>恒等于 0（纯黑）</b>，
-     * 于是帧一直在到、编码器一直有输入、成片却整帧全黑（v9.76 真机日志就是这样：
-     * 回调=73 / update=736 / 送编码器=88，首帧亮度却全是 0）。
+     * pass1：采样 SurfaceTexture 的 OES 纹理，按 uCrop 裁出区域，渲染进 FBO。
+     * aTex 是 GL 约定（y 向上），uCrop 是屏幕约定（y 向下），这里换算：
+     * v 方向 [1-y-h, 1-y]。最后乘 uTx（SurfaceTexture 的变换矩阵）。
      */
-    private static final String FS =
+    private static final String FS_OES =
             "#extension GL_OES_EGL_image_external : require\n"
           + "precision mediump float;\n"
           + "varying vec2 vTex;\n"
           + "uniform samplerExternalOES uTex;\n"
-          + "uniform vec4 uCrop;\n"     // x, y, w, h（0..1，y 从屏幕顶部算）
-          + "uniform mat4 uTx;\n"       // SurfaceTexture.getTransformMatrix()
+          + "uniform vec4 uCrop;\n"     // x, y(顶部向下), w, h（0..1）
+          + "uniform mat4 uTx;\n"
           + "void main() {\n"
-          + "  vec2 p = uCrop.xy + vTex * uCrop.zw;\n"
-          + "  p.y = 1.0 - p.y;\n"
-          + "  gl_FragColor = texture2D(uTex, (uTx * vec4(p, 0.0, 1.0)).xy);\n"
+          + "  vec2 uv = vec2(uCrop.x + vTex.x * uCrop.z,\n"
+          + "                 (1.0 - uCrop.y - uCrop.w) + vTex.y * uCrop.w);\n"
+          + "  gl_FragColor = texture2D(uTex, (uTx * vec4(uv, 0.0, 1.0)).xy);\n"
           + "}\n";
 
-    /** 编码器吃下的尺寸（偶数） */
+    /** pass2：把 FBO 里的普通 RGBA 纹理原样贴到编码器输入面 */
+    private static final String FS_BLIT =
+            "precision mediump float;\n"
+          + "varying vec2 vTex;\n"
+          + "uniform sampler2D uTex;\n"
+          + "void main() {\n"
+          + "  gl_FragColor = texture2D(uTex, vTex);\n"
+          + "}\n";
+
+    /** 编码器输入面的尺寸（偶数） */
     private final int outW, outH;
     /** SurfaceTexture 的缓冲区尺寸 = VirtualDisplay 的整屏尺寸 */
     private final int bufW, bufH;
+    /** 裁剪区域，屏幕比例坐标：x/y 从左上角算，y 向下 */
     private final float cx, cy, cw, ch;
     private final long intervalMs;
-    /** 目标帧间隔（纳秒）：时间戳一律按它量化，保证 CFR 对齐 */
+    /** 目标帧间隔（纳秒）：PTS 按它量化，保证 CFR 对齐（v9.76 的时间轴逻辑保持不变） */
     private final long intervalNs;
     private final int fps;
     private final Reporter rep;
@@ -102,7 +111,7 @@ public class CropRenderer {
 
     private Surface encoderSurface;
     private volatile Surface inputSurface;
-    /** 只在渲染线程里访问 */
+    /** 只在渲染线程访问 */
     private SurfaceTexture surfaceTexture;
     private Thread renderThread;
 
@@ -110,59 +119,76 @@ public class CropRenderer {
     private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
     private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
 
-    private int program, texId, aPos, aTex, uTex, uCrop, uTx;
+    private int programOes, programBlit;
+    private int aPosOes, aTexOes, uTexOes, uCropOes, uTxOes;
+    private int aPosBlit, aTexBlit, uTexBlit;
+    /** OES 外部纹理（SurfaceTexture 的消费目标） */
+    private int texId;
+    /** 中间 FBO 的颜色纹理与 FBO */
+    private int offTexId, fboId;
     private final float[] txMatrix = new float[16];
     private boolean txReady;
     private FloatBuffer vertexBuf, texBuf;
     private long startWall;
     private long lastPtsNs;
-    /** 时间戳基准（第一帧绘制时的墙钟纳秒）：PTS 一律按墙钟算，不再信 SurfaceTexture 时间戳 */
+    /** 时间戳基准（第一帧绘制时的墙钟纳秒）：PTS 按墙钟量化 */
     private long baseWallNs = -1;
     private int frameNo;
     private int ptsLogged;
     private int ptCallLogged;
-    private boolean firstFrameLogged;
+    private boolean firstSwapLogged;
     private boolean transformLogged;
-    private boolean uTxWarned;
+    private boolean probeLogged;
+    private boolean defaultProbeLogged;
 
     private volatile boolean running;
-    private volatile boolean framePending;
     private volatile Throwable initError;
+    /** 渲染线程内部：是否已经拿到过至少一帧真实画面（拿到前绝不送编码器） */
+    private boolean hasFrame;
 
-    /** 渲染线程写、别的线程读的计数：一律 volatile，否则读到的可能永远是最初的 0 */
-    private volatile long cbCount;      // onFrameAvailable 回调次数（仅作诊断，渲染不依赖它）
-    private volatile long arriveCount;  // 真的收到新帧的次数（timestamp 变化且非 0）
+    // 统计：渲染线程写、其他线程读，一律 volatile
+    private volatile long cbCount;      // onFrameAvailable 回调次数（仅作诊断）
+    private volatile long arriveCount;  // 真新帧次数（timestamp 变化且非 0）
     private volatile long updCalls;     // updateTexImage 调用次数
-    private volatile long frameCount;   // 真正画完并 swap 进编码器的帧
+    private volatile long drawCalls;    // draw() 次数
+    private volatile long swapOk;       // eglSwapBuffers 成功次数（=真正送进编码器的帧）
+    private volatile long swapFail;     // eglSwapBuffers 失败次数
     private volatile long errCount;     // 渲染异常次数
     private volatile long glErrCount;   // GL 错误码次数
     private volatile String lastError = "";
-    /** 上游（VirtualDisplay → SurfaceTexture）长期没有真帧：由 RecorderEngine 据此报明确错误 */
+    private volatile String probeSummary = "";
     private volatile boolean upstreamSilent;
-    /** 第一次调用 updateTexImage 的墙钟时间，用于「多久没真帧」的判定 */
     private long firstUpdMs = -1;
-    private int tsLogged;
     private long lastSeenTs = Long.MIN_VALUE;
 
     public CropRenderer(float x, float y, float w, float h,
                         int outW, int outH, int bufW, int bufH, int fps, Reporter rep) {
-        this.cx = x; this.cy = y; this.cw = w; this.ch = h;
+        float lx = clamp01(x);
+        float ly = clamp01(y);
+        float lw = Math.max(0.0001f, Math.min(1f, w));
+        float lh = Math.max(0.0001f, Math.min(1f, h));
+        if (lx + lw > 1f) lx = 1f - lw;
+        if (ly + lh > 1f) ly = 1f - lh;
+        if (lx < 0f) lx = 0f;
+        if (ly < 0f) ly = 0f;
+        this.cx = lx; this.cy = ly; this.cw = lw; this.ch = lh;
         this.outW = Math.max(2, outW & ~1);
         this.outH = Math.max(2, outH & ~1);
         this.bufW = Math.max(2, bufW & ~1);
         this.bufH = Math.max(2, bufH & ~1);
-        // 送帧节奏跟着目标帧率走（25fps 以上按 33ms）
         int f = (fps < 5 || fps > 120) ? 30 : fps;
         this.fps = f;
         this.intervalMs = Math.max(4, 1000 / f - 1);
         this.intervalNs = Math.max(1000000L, 1000000000L / f);
         this.rep = rep;
+        for (int i = 0; i < 16; i++) txMatrix[i] = (i % 5 == 0) ? 1f : 0f;
     }
 
     // ------------------------------------------------------------ 对外接口
 
+    /** 真正 swap 进编码器的帧数 */
     public long frames() {
-        return frameCount;
+        return swapOk;
     }
 
     public boolean alive() {
@@ -170,34 +196,34 @@ public class CropRenderer {
         return t != null && t.isAlive();
     }
 
-    /** 屏幕镜像是否真的在往 SurfaceTexture 送帧（0 = 上游就没画面） */
+    /** 上游真正送来过的画面帧数（0 = 上游没画面） */
     public long incoming() {
         return arriveCount;
     }
 
-    /**
-     * 上游是否已被判定「完全没有画面」。
-     *
-     * <p>判据是 {@link SurfaceTexture#getTimestamp()}：它表示「最近一次成功 updateTexImage
-     * 的那块缓冲被生产出来的时间」，<b>没有帧时恒为 0</b>。onFrameAvailable 回调次数不算数
-     * （回调可能重复、也可能只是排队信号），只有时间戳变化才是真的新帧。
-     */
     public boolean upstreamSilent() {
         return upstreamSilent;
+    }
+
+    /** 交给 EGL window surface 的编码器输入面（用来核对与 VirtualDisplay 链路一致） */
+    public Surface getEncoderSurface() {
+        return encoderSurface;
     }
 
     /** 一行统计，用于引擎日志与失败文案 */
     public String stats() {
         String s = "真新帧=" + arriveCount + " 回调=" + cbCount + " update=" + updCalls
-                + " 送编码器=" + frameCount + " 异常=" + errCount + " gl=" + glErrCount;
-        if (upstreamSilent && arriveCount == 0) s += "（getTimestamp 一直 0：上游无帧）";
+                + " draw=" + drawCalls + " swap成功=" + swapOk + " swap失败=" + swapFail
+                + " 异常=" + errCount + " gl=" + glErrCount;
+        if (upstreamSilent && arriveCount == 0) s += "（getTimestamp 恒 0：上游无帧）";
+        if (probeSummary != null && probeSummary.length() > 0) s += " " + probeSummary;
         if (lastError != null && lastError.length() > 0) s += " 最后错误：" + lastError;
         return s;
     }
 
     /**
-     * 启动渲染线程并等它把 EGL + SurfaceTexture 建好再返回，
-     * 这样调用方拿到 inputSurface 之后才能交给 VirtualDisplay。
+     * 启动渲染线程并等它把 EGL + 着色器 + FBO + SurfaceTexture 建好再返回，
+     * 调用方拿到 inputSurface 之后才能交给 VirtualDisplay。
      */
     public void start(Surface encoderSurfaceIn) throws Exception {
         if (encoderSurfaceIn == null || !encoderSurfaceIn.isValid()) {
@@ -260,7 +286,7 @@ public class CropRenderer {
 
     private void renderLoop() {
         try {
-            initAll();          // 全部 EGL/GL 初始化都在本线程
+            initAll();
         } catch (Throwable t) {
             initError = t;
             lastError = "初始化失败：" + describe(t);
@@ -273,13 +299,12 @@ public class CropRenderer {
         ready.countDown();
         note("crop 渲染线程就绪 buf=" + bufW + "x" + bufH + " out=" + outW + "x" + outH
                 + " crop=" + round(cx) + "," + round(cy) + "," + round(cw) + "," + round(ch)
-                + " prog=" + program + " tex=" + texId);
+                + " fps=" + fps + " progOes=" + programOes + " progBlit=" + programBlit
+                + " tex=" + texId + " fbo=" + fboId + " offTex=" + offTexId);
 
         long lastBeat = 0;
-        int beats = 0;
         long lastSwapAt = 0;
-        long beatArrive = 0;
-        long beatUpd = 0;
+        long beatArrive = 0, beatUpd = 0, beatDraw = 0, beatSwap = 0;
         int waitMs = (int) Math.max(4, Math.min(20, intervalMs));
         try {
             while (running) {
@@ -288,40 +313,40 @@ public class CropRenderer {
                 }
                 if (!running) break;
 
-                // 不依赖 onFrameAvailable 回调（裸线程没有 Looper 时它可能根本不回调），
-                // 每轮主动 updateTexImage；没有新缓冲时它立刻返回，不会抛异常。
+                // --- 1) 取帧：不依赖 onFrameAvailable 回调，轮询 updateTexImage ---
                 boolean fresh = false;
-                long ts = 0;
                 try {
-                    // 前后各读一次时间戳：getTimestamp()==0 就是「没有任何帧」的铁证
                     long tsBefore = surfaceTexture.getTimestamp();
                     surfaceTexture.updateTexImage();
                     updCalls++;
-                    ts = surfaceTexture.getTimestamp();
+                    long ts = surfaceTexture.getTimestamp();
+                    if (firstUpdMs < 0) firstUpdMs = SystemClock.elapsedRealtime();
                     if (updCalls <= 8) {
                         note("crop updateTexImage #" + updCalls + " ts前=" + tsBefore
                                 + " ts后=" + ts);
                     }
-                    if (firstUpdMs < 0) firstUpdMs = SystemClock.elapsedRealtime();
-                    // ts==0 表示「上游从来没送过帧」，不能算作新帧（v9.76 的「来帧」就是这么误判的）
+                    // ts==0 表示上游从未送过帧；只有时间戳变化才是真新帧
                     if (ts != 0 && ts != lastSeenTs) {
                         lastSeenTs = ts;
                         arriveCount++;
                         fresh = true;
-                        // transform 每帧都刷：首帧可能读在「还没来帧」的时刻（ts=0），
-                        // 那时拿到的是单位矩阵，不能用它锁死后面的采样
                         float[] m = new float[16];
                         surfaceTexture.getTransformMatrix(m);
                         System.arraycopy(m, 0, txMatrix, 0, 16);
                         txReady = true;
+                        if (!hasFrame) {
+                            hasFrame = true;
+                            note("crop 首个真帧到达 ts=" + ts + " 等待="
+                                    + (SystemClock.elapsedRealtime() - startWall) + "ms");
+                        }
                         if (!transformLogged) {
                             transformLogged = true;
                             note("crop 首帧 transform16=[" + join(m) + "] ts=" + ts
                                     + "（buf=" + bufW + "x" + bufH + "）");
                         }
                     }
-                    // 1.5 秒还一个真帧都没有：直接判定上游无帧，别等录完再发现是黑片
-                    if (arriveCount == 0 && !upstreamSilent
+                    // 1.5 秒一个真帧都没有：明确判定上游无帧
+                    if (arriveCount == 0 && !upstreamSilent && firstUpdMs > 0
                             && SystemClock.elapsedRealtime() - firstUpdMs > 1500) {
                         upstreamSilent = true;
                         note("crop 上游无帧：updateTexImage 已调用 " + updCalls
@@ -338,52 +363,52 @@ public class CropRenderer {
                     fresh = false;
                 }
 
-                // 新帧到了、且够一个目标帧间隔就画；画面长时间没变化时补一帧，
-                // 免得编码器一直拿不到输入（有些机型静态画面下镜像不出新帧）
-                long wall = SystemClock.elapsedRealtime();
-                long since = wall - lastSwapAt;
-                boolean due = since >= intervalMs;
-                boolean keepAlive = since >= 150;
-                boolean drew = false;
-
-                if ((fresh && due) || keepAlive) {
-                    try {
-                        draw();
-                        drew = true;
-                        lastSwapAt = SystemClock.elapsedRealtime();
-                        frameCount++;
-                        if (!firstFrameLogged) {
-                            firstFrameLogged = true;
-                            note("crop 首帧已送进编码器 pts=" + lastPtsNs + "ns 耗时="
-                                    + (SystemClock.elapsedRealtime() - startWall) + "ms");
-                        }
-                    } catch (Throwable t) {
-                        errCount++;
-                        lastError = describe(t);
-                        if (errCount <= 3 || errCount % 120 == 0) {
-                            note("crop 渲染失败 #" + errCount + "：" + lastError);
-                            Log.w(TAG, "crop draw failed", t);
+                // --- 2) 没有真实画面之前，绝不往编码器送帧（避免成片首帧是黑帧） ---
+                if (hasFrame && txReady) {
+                    long wall = SystemClock.elapsedRealtime();
+                    long since = wall - lastSwapAt;
+                    boolean due = since >= intervalMs;
+                    boolean keepAlive = since >= 150;
+                    if ((fresh && due) || keepAlive) {
+                        try {
+                            draw();
+                            lastSwapAt = SystemClock.elapsedRealtime();
+                            if (!firstSwapLogged) {
+                                firstSwapLogged = true;
+                                note("crop 首个有效帧已送进编码器 pts=" + lastPtsNs + "ns 首次等待="
+                                        + (lastSwapAt - startWall) + "ms 相对录制起点="
+                                        + (lastSwapAt - startWall) + "ms");
+                            }
+                        } catch (Throwable t) {
+                            errCount++;
+                            lastError = "draw 失败：" + describe(t);
+                            if (errCount <= 3 || errCount % 120 == 0) {
+                                note("crop 渲染失败 #" + errCount + "：" + lastError);
+                                Log.w(TAG, "crop draw failed", t);
+                            }
                         }
                     }
                 }
 
-                // 心跳放在 continue 之前：没画出帧的时候也要能看见卡在哪
-                // v9.77：心跳固定 500ms 一次（前 60 次），并且带「本 500ms 真新帧」计数
+                // --- 3) 心跳：每 500ms 一次，带上本秒增量与累计计数 ---
                 long t2 = SystemClock.elapsedRealtime();
-                long beatEvery = 500;
-                if (beats < 60 && t2 - lastBeat >= beatEvery) {
-                    long dArrive = arriveCount - beatArrive;
-                    long dUpd = updCalls - beatUpd;
+                if (t2 - lastBeat >= 500) {
+                    long dA = arriveCount - beatArrive;
+                    long dU = updCalls - beatUpd;
+                    long dD = drawCalls - beatDraw;
+                    long dS = swapOk - beatSwap;
                     beatArrive = arriveCount;
                     beatUpd = updCalls;
+                    beatDraw = drawCalls;
+                    beatSwap = swapOk;
                     lastBeat = t2;
-                    beats++;
-                    note("crop 心跳 " + (t2 - startWall) + "ms 真新帧+" + dArrive + "/" + dUpd
-                            + "次update 累计" + stats()
+                    note("crop 心跳 " + (t2 - startWall) + "ms 真新帧+" + dA
+                            + "/update+" + dU + "/draw+" + dD + "/swap+" + dS
+                            + " 累计[" + stats() + "]"
                             + " pts=" + (lastPtsNs / 1000000) + "ms"
-                            + (dArrive == 0 ? "（本次无真新帧）" : "")
-                            + (upstreamSilent && arriveCount == 0 ? " ← 上游无帧" : "")
-                            + (drew ? "" : "（本轮未绘制）"));
+                            + (!hasFrame ? "（等首个真帧，未送编码器）" : "")
+                            + (dA == 0 ? "（本次无真新帧）" : "")
+                            + (upstreamSilent && arriveCount == 0 ? " ← 上游无帧" : ""));
                 }
             }
         } finally {
@@ -393,27 +418,17 @@ public class CropRenderer {
     }
 
     /**
-     * 画一帧并送进编码器。
+     * 画一帧并送进编码器：pass1 OES→FBO（裁剪），pass2 FBO→编码器输入面，然后 swap。
      *
-     * <p><b>时间轴（v9.76 修复）</b>：PTS 一律用「墙钟经过时间」按目标帧间隔量化，
-     * 不再用 SurfaceTexture 的时间戳。<br>
-     * 原因有两个：
-     * <ol>
-     *   <li>原来的基准 <code>firstTsNs</code> 可能被「补帧」路径写成 0（没有任何新帧时
-     *       走 keepAlive 分支，传进来的 ts 是 0），首帧基准一错，后面每帧的 PTS 就整体
-     *       偏移/跳变，成片时长会从几秒变成几十秒。</li>
-     *   <li><code>eglPresentationTimeANDROID</code> 只在部分驱动上真的被编码器采用；
-     *       但按墙钟算出来的 PTS 无论编码器采不采用都对——采用了就照它写盘，
-     *       没采用则编码器自己按真实时间打时间戳，两者都等于真实经过时间。</li>
-     * </ol>
-     * 量化到 1/fps 是为了让引擎的 CFR 补帧逻辑正好落在槽位上。
+     * <p>PTS 逻辑沿用 v9.76：墙钟经过时间按目标帧间隔量化，严格递增。
+     * 每一步都检查返回值并打印明确错误，不再出现「看起来成功其实黑屏」。
      */
     private void draw() {
+        if (!txReady) throw new RuntimeException("纹理变换矩阵尚未就绪（不应绘制）");
         long nowNs = SystemClock.elapsedRealtimeNanos();
         if (baseWallNs < 0) baseWallNs = nowNs;
         long slot = (nowNs - baseWallNs) / intervalNs;
         long pts = slot * intervalNs;
-        // 严格递增：同一槽位内补画多帧时顺延一个间隔，避免编码器丢帧或时间轴倒流
         if (pts <= lastPtsNs) pts = lastPtsNs + intervalNs;
         lastPtsNs = pts;
         frameNo++;
@@ -423,53 +438,159 @@ public class CropRenderer {
                     + " 墙钟=" + ((nowNs - baseWallNs) / 1000000) + "ms"
                     + " 帧间隔=" + (intervalNs / 1000) + "us");
         }
+        drainGlErrors();
+        drawCalls++;
 
+        // ---- pass1：OES 裁剪 → FBO ----
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId);
+        GLES20.glViewport(0, 0, outW, outH);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glClearColor(0f, 0f, 0f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glUseProgram(programOes);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId);
+        GLES20.glUniform1i(uTexOes, 0);
+        GLES20.glUniform4f(uCropOes, cx, cy, cw, ch);
+        GLES20.glUniformMatrix4fv(uTxOes, 1, false, txMatrix, 0);
+        drawQuad(aPosOes, aTexOes);
+        checkGl("pass1(OES→FBO)");
+
+        // FBO 探针：首帧 + 之后每 240 帧看一次，直接确认 OES 采样有没有画面
+        if (!probeLogged || drawCalls % 240 == 0) {
+            probeFbo();
+        }
+
+        // ---- pass2：FBO 纹理 → 编码器输入面 ----
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
         GLES20.glViewport(0, 0, outW, outH);
         GLES20.glClearColor(0f, 0f, 0f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        GLES20.glUseProgram(program);
-
+        GLES20.glUseProgram(programBlit);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId);
-        GLES20.glUniform1i(uTex, 0);
-        GLES20.glUniform4f(uCrop, cx, cy, cw, ch);
-        if (uTx >= 0 && txReady) {
-            GLES20.glUniformMatrix4fv(uTx, 1, false, txMatrix, 0);
-        } else if (!uTxWarned) {
-            uTxWarned = true;
-            note("crop 着色器里没有 uTx（loc=" + uTx + " txReady=" + txReady + "），"
-                    + "纹理不做变换，画面可能错位");
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, offTexId);
+        GLES20.glUniform1i(uTexBlit, 0);
+        drawQuad(aPosBlit, aTexBlit);
+        checkGl("pass2(FBO→编码器面)");
+
+        // 默认帧缓冲（编码器面）读回一次，确认画上去了
+        if (!defaultProbeLogged) {
+            defaultProbeLogged = true;
+            probeDefault();
         }
 
-        GLES20.glEnableVertexAttribArray(aPos);
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, vertexBuf);
-        GLES20.glEnableVertexAttribArray(aTex);
-        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf);
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        GLES20.glDisableVertexAttribArray(aPos);
-        GLES20.glDisableVertexAttribArray(aTex);
-
-        int ge = GLES20.glGetError();
-        if (ge != 0) {
-            glErrCount++;
-            if (glErrCount <= 3) {
-                note("crop GL 错误 0x" + Integer.toHexString(ge)
-                        + "（prog=" + program + " pos=" + aPos + " tex=" + aTex
-                        + " uTex=" + uTex + " uCrop=" + uCrop + " uTx=" + uTx + "）");
-            }
-        }
-
-        // 时间戳交给编码器，保证音画同步；扩展不可用不算致命，只记一次日志
+        // ---- 提交给编码器 ----
         boolean ptOk = EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, pts);
-        if (ptCallLogged < 3) {
+        if (!ptOk) {
+            if (ptCallLogged < 5) {
+                ptCallLogged++;
+                note("crop eglPresentationTimeANDROID(" + pts + ") 失败 eglErr=" + hexEg());
+            }
+        } else if (ptCallLogged < 3) {
             ptCallLogged++;
-            note("crop eglPresentationTimeANDROID(" + pts + ")=" + ptOk
-                    + (ptOk ? "" : " eglErr=" + hexEg()));
+            note("crop eglPresentationTimeANDROID(" + pts + ")=true");
         }
         if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
-            throw new RuntimeException("eglSwapBuffers 失败 eglErr=" + hexEg()
-                    + "（编码器输入面可能不接受当前 EGL 配置）");
+            int err = EGL14.eglGetError();
+            swapFail++;
+            throw new RuntimeException("eglSwapBuffers 失败 eglErr=0x"
+                    + Integer.toHexString(err) + "（编码器输入面可能不接受当前 EGL 配置）");
         }
+        swapOk++;
+    }
+
+    /** 画全屏四边形：顶点 (-1..1)，纹理 (0..1, y 向上) */
+    private void drawQuad(int posLoc, int texLoc) {
+        GLES20.glEnableVertexAttribArray(posLoc);
+        GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 0, vertexBuf);
+        GLES20.glEnableVertexAttribArray(texLoc);
+        GLES20.glVertexAttribPointer(texLoc, 2, GLES20.GL_FLOAT, false, 0, texBuf);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDisableVertexAttribArray(posLoc);
+        GLES20.glDisableVertexAttribArray(texLoc);
+    }
+
+    /** 检查并清空 GL 错误队列；有错误立刻带阶段名写日志 */
+    private void checkGl(String stage) {
+        int e = GLES20.glGetError();
+        if (e == 0) return;
+        int n = 0;
+        while (e != 0 && n < 8) {
+            glErrCount++;
+            lastError = "GL " + stage + " err=0x" + Integer.toHexString(e);
+            if (glErrCount <= 5 || glErrCount % 120 == 0) {
+                note("crop " + lastError + "（" + stage + " #" + glErrCount + "）");
+            }
+            e = GLES20.glGetError();
+            n++;
+        }
+    }
+
+    /** 把 FBO 当前内容按 4×4 网格读回，算亮度，判断纹理采样是不是空的 */
+    private void probeFbo() {
+        int[] grid = new int[16];
+        int avg = readGrid(grid, "FBO");
+        if (avg < 0) return;
+        StringBuilder sb = new StringBuilder(96);
+        for (int i = 0; i < grid.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(grid[i]);
+            if (i % 4 == 3 && i != grid.length - 1) sb.append('/');
+        }
+        probeSummary = "FBO探针(4x4)=" + sb + " 平均=" + avg;
+        if (!probeLogged) {
+            probeLogged = true;
+            note("crop GL 探针 pass1 OES→FBO 亮度(4x4)=" + sb + " 平均=" + avg
+                    + (avg <= 1 ? " ← 纹理采样全黑（OES 采样/裁剪坐标问题）" : ""));
+        } else if (avg <= 1) {
+            note("crop GL 探针 pass1 全黑 平均=" + avg + " ← 纹理采样突然变黑");
+        }
+        drainGlErrors();
+    }
+
+    /** 读一次默认帧缓冲（编码器面，swap 之前），只做诊断 */
+    private void probeDefault() {
+        int[] grid = new int[16];
+        int avg = readGrid(grid, "默认帧缓冲");
+        if (avg < 0) {
+            note("crop GL 探针 pass2 编码器面读回失败（不影响输出，仅诊断）");
+        } else {
+            note("crop GL 探针 pass2 编码器面 亮度(4x4) 平均=" + avg
+                    + (avg <= 1 ? " ← 编码器面读回全黑" : ""));
+        }
+        drainGlErrors();
+    }
+
+    /**
+     * 从当前绑定的帧缓冲读取 4×4 个采样点，返回平均亮度（-1 = 读取失败）。
+     * 读的是当前 framebuffer，所以 pass1 之后读 FBO，pass2 之后读默认帧缓冲。
+     */
+    private int readGrid(int[] grid, String tag) {
+        ByteBuffer px = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
+        long sum = 0;
+        for (int gy = 0; gy < 4; gy++) {
+            for (int gx = 0; gx < 4; gx++) {
+                int x = (int) ((gx + 0.5f) * outW / 4f);
+                int y = (int) ((gy + 0.5f) * outH / 4f);
+                if (x >= outW) x = outW - 1;
+                if (y >= outH) y = outH - 1;
+                px.clear();
+                GLES20.glReadPixels(x, y, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
+                int e = GLES20.glGetError();
+                if (e != 0) {
+                    Log.w(TAG, "glReadPixels(" + tag + ") err=0x" + Integer.toHexString(e));
+                    return -1;
+                }
+                int r = px.get(0) & 0xFF;
+                int g = px.get(1) & 0xFF;
+                int b = px.get(2) & 0xFF;
+                int lum = (r * 299 + g * 587 + b * 114) / 1000;
+                grid[gy * 4 + gx] = lum;
+                sum += lum;
+            }
+        }
+        return (int) (sum / 16);
     }
 
     // --------------------------------------------------------------- 初始化
@@ -486,18 +607,20 @@ public class CropRenderer {
         }
         note("crop EGL " + ver[0] + "." + ver[1]);
 
-        EGLConfig config = chooseConfig(true);
-        boolean recordable = config != null;
+        EGLConfig config = chooseConfig();
         if (config == null) {
-            note("crop 没有 RECORDABLE 配置，退回普通 8-8-8-8 配置");
-            config = chooseConfig(false);
+            throw new RuntimeException("eglChooseConfig 找不到 RECORDABLE + RGBA8888 + ES2 配置，"
+                    + "不能往编码器输入面出画面 eglErr=" + hexEg());
         }
-        if (config == null) throw new RuntimeException("eglChooseConfig 找不到可用配置");
+        logConfig(config);
 
         eglContext = EGL14.eglCreateContext(eglDisplay, config, EGL14.EGL_NO_CONTEXT,
                 new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
         if (eglContext == null || eglContext == EGL14.EGL_NO_CONTEXT) {
             throw new RuntimeException("eglCreateContext 失败 eglErr=" + hexEg());
+        }
+        if (encoderSurface == null || !encoderSurface.isValid()) {
+            throw new RuntimeException("编码器输入面在创建 EGL window surface 时已失效");
         }
         eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, config,
                 encoderSurface, new int[]{EGL14.EGL_NONE}, 0);
@@ -507,36 +630,53 @@ public class CropRenderer {
         if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
             throw new RuntimeException("eglMakeCurrent 失败 eglErr=" + hexEg());
         }
-        note("crop EGL 配置 " + (recordable ? "RECORDABLE" : "普通") + "，makeCurrent ok");
+        int[] sw = new int[1];
+        int[] sh = new int[1];
+        EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_WIDTH, sw, 0);
+        EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_HEIGHT, sh, 0);
+        note("crop EGL window surface 就绪 " + sw[0] + "x" + sh[0]
+                + "（期望编码器尺寸 " + outW + "x" + outH + "）");
 
-        program = buildProgram();
-        aPos = GLES20.glGetAttribLocation(program, "aPos");
-        aTex = GLES20.glGetAttribLocation(program, "aTex");
-        uTex = GLES20.glGetUniformLocation(program, "uTex");
-        uCrop = GLES20.glGetUniformLocation(program, "uCrop");
-        uTx = GLES20.glGetUniformLocation(program, "uTx");
-        if (aPos < 0 || aTex < 0 || uTex < 0 || uCrop < 0) {
-            throw new RuntimeException("着色器变量没找到 pos=" + aPos + " tex=" + aTex
-                    + " uTex=" + uTex + " uCrop=" + uCrop + " uTx=" + uTx);
+        // ---- 着色器 ----
+        programOes = buildProgram(FS_OES);
+        aPosOes = GLES20.glGetAttribLocation(programOes, "aPos");
+        aTexOes = GLES20.glGetAttribLocation(programOes, "aTex");
+        uTexOes = GLES20.glGetUniformLocation(programOes, "uTex");
+        uCropOes = GLES20.glGetUniformLocation(programOes, "uCrop");
+        uTxOes = GLES20.glGetUniformLocation(programOes, "uTx");
+        if (aPosOes < 0 || aTexOes < 0 || uTexOes < 0 || uCropOes < 0 || uTxOes < 0) {
+            throw new RuntimeException("OES 着色器变量没找到 pos=" + aPosOes + " tex=" + aTexOes
+                    + " uTex=" + uTexOes + " uCrop=" + uCropOes + " uTx=" + uTxOes);
         }
-        note("crop 着色器 ok aPos=" + aPos + " aTex=" + aTex + " uTex=" + uTex
-                + " uCrop=" + uCrop + " uTx=" + uTx + "（uTex=samplerExternalOES）");
+        programBlit = buildProgram(FS_BLIT);
+        aPosBlit = GLES20.glGetAttribLocation(programBlit, "aPos");
+        aTexBlit = GLES20.glGetAttribLocation(programBlit, "aTex");
+        uTexBlit = GLES20.glGetUniformLocation(programBlit, "uTex");
+        if (aPosBlit < 0 || aTexBlit < 0 || uTexBlit < 0) {
+            throw new RuntimeException("blit 着色器变量没找到 pos=" + aPosBlit
+                    + " tex=" + aTexBlit + " uTex=" + uTexBlit);
+        }
+        note("crop 着色器 ok progOes=" + programOes + "（samplerExternalOES）progBlit="
+                + programBlit + "（sampler2D）");
         vertexBuf = floats(new float[]{-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f});
-        texBuf = floats(new float[]{0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f});   // 上下翻转
+        texBuf = floats(new float[]{0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f});   // y 向上
 
+        // ---- 中间 FBO：RGBA8888，尺寸 = 编码器输入尺寸 ----
+        createOffscreen();
+
+        // ---- OES 纹理 + SurfaceTexture ----
         texId = createExternalTexture();
-        if (texId == 0) throw new RuntimeException("glGenTextures 没拿到纹理 id");
-        clearGlErrors();
+        if (texId == 0) throw new RuntimeException("glGenTextures 没拿到 OES 纹理 id");
+        drainGlErrors();
 
         surfaceTexture = new SurfaceTexture(texId);
-        // 缓冲区尺寸跟着 VirtualDisplay 的整屏尺寸走（不是裁剪后的尺寸）
         surfaceTexture.setDefaultBufferSize(bufW, bufH);
         note("crop SurfaceTexture setDefaultBufferSize=" + bufW + "x" + bufH
-                + "（镜像整屏，编码器输出面=" + outW + "x" + outH + "）");
+                + "（整屏输入），编码器输出 " + outW + "x" + outH
+                + "，裁剪比例 " + round(cx) + "," + round(cy) + "," + round(cw) + "," + round(ch));
         surfaceTexture.setOnFrameAvailableListener(new SurfaceTexture.OnFrameAvailableListener() {
             @Override public void onFrameAvailable(SurfaceTexture st) {
                 cbCount++;
-                framePending = true;
                 synchronized (lock) { lock.notifyAll(); }
             }
         });
@@ -544,21 +684,46 @@ public class CropRenderer {
         if (!inputSurface.isValid()) throw new RuntimeException("SurfaceTexture 的 Surface 无效");
     }
 
-    private EGLConfig chooseConfig(boolean recordable) {
-        int[] attr = recordable
-                ? new int[]{
-                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                    EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
-                    EGL_RECORDABLE_ANDROID, 1,
-                    EGL14.EGL_NONE}
-                : new int[]{
-                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                    EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
-                    EGL14.EGL_NONE};
+    private void createOffscreen() throws Exception {
+        int[] t = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        offTexId = t[0];
+        if (offTexId == 0) throw new RuntimeException("glGenTextures 没拿到 FBO 纹理 id");
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, offTexId);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, outW, outH, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+        int ge = GLES20.glGetError();
+        if (ge != 0) throw new RuntimeException("FBO 纹理分配失败 " + outW + "x" + outH
+                + " err=0x" + Integer.toHexString(ge));
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+
+        int[] f = new int[1];
+        GLES20.glGenFramebuffers(1, f, 0);
+        fboId = f[0];
+        if (fboId == 0) throw new RuntimeException("glGenFramebuffers 没拿到 FBO id");
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D, offTexId, 0);
+        int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+            throw new RuntimeException("FBO 不完整 status=0x" + Integer.toHexString(status));
+        }
+        note("crop FBO 就绪 " + outW + "x" + outH + " tex=" + offTexId + " fbo=" + fboId);
+    }
+
+    private EGLConfig chooseConfig() {
+        int[] attr = new int[]{
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL_RECORDABLE_ANDROID, 1,
+                EGL14.EGL_NONE};
         EGLConfig[] configs = new EGLConfig[1];
         int[] num = new int[1];
         if (!EGL14.eglChooseConfig(eglDisplay, attr, 0, configs, 0, 1, num, 0) || num[0] < 1) {
@@ -567,7 +732,49 @@ public class CropRenderer {
         return configs[0];
     }
 
+    private void logConfig(EGLConfig config) {
+        String s = "crop EGL 配置";
+        try {
+            int[] v = new int[1];
+            s += " R=" + cfgAttr(config, EGL14.EGL_RED_SIZE, v)
+                    + " G=" + cfgAttr(config, EGL14.EGL_GREEN_SIZE, v)
+                    + " B=" + cfgAttr(config, EGL14.EGL_BLUE_SIZE, v)
+                    + " A=" + cfgAttr(config, EGL14.EGL_ALPHA_SIZE, v)
+                    + " RECORDABLE=" + cfgAttr(config, EGL_RECORDABLE_ANDROID, v)
+                    + " ES2=" + (cfgAttr(config, EGL14.EGL_RENDERABLE_TYPE, v) & 4);
+        } catch (Throwable t) {
+            s += "（属性查询失败：" + describe(t) + "）";
+        }
+        note(s);
+    }
+
+    private int cfgAttr(EGLConfig config, int attribute, int[] v) {
+        if (!EGL14.eglGetConfigAttrib(eglDisplay, config, attribute, v, 0)) return -1;
+        return v[0];
+    }
+
     private void releaseAll() {
+        try {
+            if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT
+                    && eglSurface != EGL14.EGL_NO_SURFACE) {
+                EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
+                if (programOes != 0) GLES20.glDeleteProgram(programOes);
+                if (programBlit != 0) GLES20.glDeleteProgram(programBlit);
+                if (texId != 0) {
+                    int[] t = new int[]{texId};
+                    GLES20.glDeleteTextures(1, t, 0);
+                }
+                if (offTexId != 0) {
+                    int[] t = new int[]{offTexId};
+                    GLES20.glDeleteTextures(1, t, 0);
+                }
+                if (fboId != 0) {
+                    int[] f = new int[]{fboId};
+                    GLES20.glDeleteFramebuffers(1, f, 0);
+                }
+            }
+        } catch (Throwable ignore) { }
+        programOes = 0; programBlit = 0; texId = 0; offTexId = 0; fboId = 0;
         try {
             if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
                 EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE,
@@ -623,6 +830,12 @@ public class CropRenderer {
         return String.valueOf(Math.round(f * 1000f) / 1000f);
     }
 
+    private static float clamp01(float f) {
+        if (f < 0f) return 0f;
+        if (f > 1f) return 1f;
+        return f;
+    }
+
     /** 把 16 个矩阵值拼成一行，方便从 diag 里一眼看出 transform 到底是什么 */
     private static String join(float[] m) {
         StringBuilder sb = new StringBuilder(96);
@@ -633,8 +846,13 @@ public class CropRenderer {
         return sb.toString();
     }
 
-    private void clearGlErrors() {
-        for (int i = 0; i < 16 && GLES20.glGetError() != 0; i++) { }
+    private void drainGlErrors() {
+        int e = GLES20.glGetError();
+        int n = 0;
+        while (e != 0 && n < 16) {
+            e = GLES20.glGetError();
+            n++;
+        }
     }
 
     private static FloatBuffer floats(float[] arr) {
@@ -659,9 +877,9 @@ public class CropRenderer {
         return t[0];
     }
 
-    private static int buildProgram() throws Exception {
+    private static int buildProgram(String fs) throws Exception {
         int v = compile(GLES20.GL_VERTEX_SHADER, VS);
-        int f = compile(GLES20.GL_FRAGMENT_SHADER, FS);
+        int f = compile(GLES20.GL_FRAGMENT_SHADER, fs);
         int p = GLES20.glCreateProgram();
         GLES20.glAttachShader(p, v);
         GLES20.glAttachShader(p, f);

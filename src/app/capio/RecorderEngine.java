@@ -216,6 +216,8 @@ public class RecorderEngine {
 
 
         vCodec.start();
+        note("video encoder started, input surface valid="
+                + (vSurface != null && vSurface.isValid()) + "（区域模式=GL 窗口面）");
         if (aCodec != null) {
             aCodec.start();
             if (micRec != null) {
@@ -244,6 +246,11 @@ public class RecorderEngine {
                 cropRenderer = cr;
                 cropActive = true;
                 vdSurface = in;
+                note("crop 校验 EGL 窗口面==编码器输入面:"
+                        + (cr.getEncoderSurface() == vSurface)
+                        + " 编码器面有效=" + vSurface.isValid()
+                        + " 裁剪输入面有效=" + in.isValid()
+                        + " 两者不同=" + (in != vSurface));
                 note("crop renderer ok " + encW + "x" + encH + " uv="
                         + cropRX + "," + cropRY + "," + cropRW + "," + cropRH);
                 Log.i(TAG, "crop renderer ok " + encW + "x" + encH
@@ -763,15 +770,17 @@ public class RecorderEngine {
                         note("crop watchdog：上游无帧（getTimestamp 恒 0） " + st);
                         stopRequested = true;
                     }
-                    // 区域录制：2.5 秒还一帧都没进编码器，就带统计信息提前失败，
-                    // 别等它录出一段空文件
+                    // 区域录制：GL 路径 2.5 秒内一次 swap 都没成功，直接判失败，
+                    // 绝不产出黑片（以 swap 成功次数为准）
                     CropRenderer cr0 = cropRenderer;
-                    if (!eosSent && abortReason == null && cropActive && cr0 != null && vFrames == 0
+                    if (!eosSent && abortReason == null && cropActive && cr0 != null
                             && SystemClock.elapsedRealtime() - startWall > 2500) {
                         if (cr0.frames() == 0) {
                             String st = cr0.stats();
-                            abortReason = "区域录制没有产生画面（" + st + "）";
-                            note("crop watchdog：渲染层零帧 " + st);
+                            abortReason = "区域录制 GL 管线 2.5 秒内没有送出任何有效帧"
+                                    + "（swap 成功=0），本次录制已停止，不会产出黑片。"
+                                    + "请重试；若仍失败请改用全屏录制。[" + st + "]";
+                            note("crop watchdog：GL 零 swap " + st);
                             stopRequested = true;
                         }
                     }
@@ -1300,14 +1309,21 @@ public class RecorderEngine {
 
         try {
             ContentResolver cr = ctx.getContentResolver();
-            if (outUri != null) {
-                if (ok) {
-                    ContentValues cv = new ContentValues();
-                    cv.put(MediaStore.Video.Media.IS_PENDING, 0);
-                    cr.update(outUri, cv, null, null);
-                } else {
-                    cr.delete(outUri, null, null);
+            if (outUri != null && ok) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Video.Media.IS_PENDING, 0);
+                cr.update(outUri, cv, null, null);
+                // 区域录制：发布后立刻自检成片（时长 + 首帧/中段亮度），全黑直接判失败并删掉
+                if (cropActive) {
+                    String cropErr = verifyCropOutput();
+                    if (cropErr != null) {
+                        ok = false;
+                        vErr = cropErr;
+                    }
                 }
+            }
+            if (outUri != null && !ok) {
+                cr.delete(outUri, null, null);
             }
         } catch (Throwable t) {
             Log.w(TAG, "mediastore finalize", t);
@@ -1317,9 +1333,6 @@ public class RecorderEngine {
             note("v pts 首=" + firstWrittenPts + "us 末=" + lastWrittenPtsDst + "us 共 "
                     + vFrames + " 帧 → 视频时长约 "
                     + Math.max(0, (lastWrittenPtsDst - firstWrittenPts) / 1000L) + "ms");
-            // 区域录制：录完自己核对一遍成片（时长 + 首帧亮度），黑屏/时间轴错位
-            // 在 diag 里就能直接看出来，不必把片子拷出来看
-            verifyCropOutput();
         }
 
         if (!keepProjection) {
@@ -1345,62 +1358,95 @@ public class RecorderEngine {
     }
 
     /**
-     * 区域录制成片自检：读回刚写好的 MP4，打印时长/尺寸与首帧 4×4 亮度分布。
-     *
-     * <p>用途：黑屏（整帧亮度接近 0）和裁剪区域错位（亮度分布与屏幕实际内容对不上）
-     * 在 diag.txt 里就能直接判断，不用把片子从手机拷出来。只在区域录制时执行，
-     * 全屏录制不受影响；任何异常都只记日志，绝不影响录制本身的结果。
+     * 区域录制成片自检：读回刚写好的 MP4，打印时长/尺寸与首帧、中段 4×4 亮度分布。
+     * 返回 null 表示画面正常（或无法解码、无法判定）；返回非 null 表示整片全黑，
+     * 调用方必须判失败并删除文件。
      */
-    private void verifyCropOutput() {
-        if (!cropActive || outUri == null) return;
+    private String verifyCropOutput() {
+        if (!cropActive || outUri == null) return null;
         MediaMetadataRetriever r = new MediaMetadataRetriever();
         try {
             r.setDataSource(ctx, outUri);
             String dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
             String w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
             String h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            long durMs = 0;
+            try { durMs = Long.parseLong(dur); } catch (Throwable ignore) { }
             note("crop 成片自检 时长=" + dur + "ms 尺寸=" + w + "x" + h
                     + " 实际录制=" + (SystemClock.elapsedRealtime() - startWall) + "ms"
                     + "（以文件时长对实际录制时长为准）");
-            Bitmap bm = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (bm == null) {
+
+            long avgFirst = -1, avgMid = -1;
+            Bitmap b0 = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (b0 == null) {
                 note("crop 成片自检 首帧解码失败（拿不到第一帧）");
-                return;
+            } else {
+                avgFirst = logFrameGrid("首帧", b0);
+                b0.recycle();
             }
-            int gw = 4, gh = 4;
-            StringBuilder sb = new StringBuilder(64);
-            long all = 0;
-            for (int gy = 0; gy < gh; gy++) {
-                for (int gx = 0; gx < gw; gx++) {
-                    int x0 = gx * bm.getWidth() / gw;
-                    int x1 = Math.max(x0 + 1, (gx + 1) * bm.getWidth() / gw);
-                    int y0 = gy * bm.getHeight() / gh;
-                    int y1 = Math.max(y0 + 1, (gy + 1) * bm.getHeight() / gh);
-                    long sum = 0;
-                    int n = 0;
-                    for (int y = y0; y < y1; y += 4) {
-                        for (int x = x0; x < x1; x += 4) {
-                            int c = bm.getPixel(x, y);
-                            sum += ((c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587
-                                    + (c & 0xFF) * 114) / 1000;
-                            n++;
-                        }
-                    }
-                    long v = n == 0 ? 0 : sum / n;
-                    all += v;
-                    sb.append(v).append(gx == gw - 1 ? (gy == gh - 1 ? "" : "/") : ",");
+            if (durMs > 300) {
+                Bitmap bm = r.getFrameAtTime((durMs / 2) * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (bm != null) {
+                    avgMid = logFrameGrid("中段", bm);
+                    bm.recycle();
                 }
             }
-            long avg = all / (gw * gh);
-            note("crop 成片自检 首帧亮度(4x4)=" + sb + " 平均=" + avg
-                    + (avg <= 3 ? " ← 整帧全黑（取样或着色器没出画面）" : ""));
-            bm.recycle();
+            if (avgFirst < 0 && avgMid < 0) {
+                note("crop 成片自检 首帧与中段均解码失败，无法确认是否黑片");
+                return null;
+            }
+            boolean firstBlack = avgFirst >= 0 && avgFirst <= 3;
+            boolean midBlack = avgMid >= 0 && avgMid <= 3;
+            if (firstBlack && (avgMid < 0 || midBlack)) {
+                String err = "区域录制成片全黑（首帧亮度平均=" + avgFirst
+                        + "，中段=" + avgMid + "），已丢弃；GL 统计："
+                        + (cropStatsFinal.length() == 0 ? "无" : cropStatsFinal);
+                note("crop 成片自检 " + err);
+                return err;
+            }
+            note("crop 成片自检 画面正常 首帧平均=" + avgFirst
+                    + " 中段平均=" + avgMid);
+            return null;
         } catch (Throwable t) {
             note("crop 成片自检失败：" + t.getClass().getSimpleName()
                     + (t.getMessage() == null ? "" : " " + t.getMessage()));
+            return null;
         } finally {
             try { r.release(); } catch (Throwable ignore) { }
         }
+    }
+
+    /** 4×4 网格平均亮度写日志，返回平均亮度 */
+    private long logFrameGrid(String label, Bitmap bm) {
+        int gw = 4, gh = 4;
+        StringBuilder sb = new StringBuilder(64);
+        long all = 0;
+        for (int gy = 0; gy < gh; gy++) {
+            for (int gx = 0; gx < gw; gx++) {
+                int x0 = gx * bm.getWidth() / gw;
+                int x1 = Math.max(x0 + 1, (gx + 1) * bm.getWidth() / gw);
+                int y0 = gy * bm.getHeight() / gh;
+                int y1 = Math.max(y0 + 1, (gy + 1) * bm.getHeight() / gh);
+                long sum = 0;
+                int n = 0;
+                for (int y = y0; y < y1; y += 4) {
+                    for (int x = x0; x < x1; x += 4) {
+                        int c = bm.getPixel(x, y);
+                        sum += ((c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587
+                                + (c & 0xFF) * 114) / 1000;
+                        n++;
+                    }
+                }
+                long v = n == 0 ? 0 : sum / n;
+                all += v;
+                sb.append(v).append(gx == gw - 1 ? (gy == gh - 1 ? "" : "/") : ",");
+            }
+        }
+        long avg = all / (gw * gh);
+        note("crop 成片自检 " + label + "亮度(4x4)=" + sb + " 平均=" + avg
+                + (avg <= 3 ? " ← 整帧全黑（取样或着色器没出画面）" : ""));
+        return avg;
     }
 
     private static void stopRecord(AudioRecord rec) {        if (rec == null) return;
