@@ -53,12 +53,7 @@ public class CapioTile extends TileService {
     }
 
     private int stateNow() {
-        try {
-            return getSharedPreferences("capio_settings", MODE_PRIVATE)
-                    .getInt("recState", RecordService.ST_IDLE);
-        } catch (Throwable t) {
-            return RecordService.state;
-        }
+        return RecState.current(this);
     }
 
     private void refresh() {

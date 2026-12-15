@@ -23,7 +23,9 @@ public class CapioAreaTile extends TileService {
             } catch (Throwable ignore) {
             }
         } else {
-            Intent i = new Intent(this, QuickStartActivity.class);
+            // 先让用户确认/调整区域，确定了再走授权开录
+            Intent i = new Intent(this, CropSelectActivity.class);
+            i.putExtra("startAfter", true);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             try {
                 startActivityAndCollapse(i);
@@ -35,12 +37,7 @@ public class CapioAreaTile extends TileService {
     }
 
     private int stateNow() {
-        try {
-            return getSharedPreferences("capio_settings", MODE_PRIVATE)
-                    .getInt("recState", RecordService.ST_IDLE);
-        } catch (Throwable t) {
-            return RecordService.state;
-        }
+        return RecState.current(this);
     }
 
     private void refresh() {

@@ -2177,6 +2177,13 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_CROP) {
             if (resultCode == RESULT_OK && data != null) {
+                int m = data.getIntExtra(CropSelectActivity.EXTRA_MODE, -1);
+                if (m >= 0 && m <= 4) {
+                    cropMode = m;
+                    applyCrop();
+                    updateInfo();
+                    return;
+                }
                 int x = Math.max(0, data.getIntExtra(CropSelectActivity.EXTRA_X, 0));
                 int y = Math.max(0, data.getIntExtra(CropSelectActivity.EXTRA_Y, 0));
                 int w = Math.max(2, data.getIntExtra(CropSelectActivity.EXTRA_W, 0));
