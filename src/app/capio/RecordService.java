@@ -319,6 +319,11 @@ public class RecordService extends Service {
                         String fr = ForceHz.force();
                         rep.append("fallback ForceHz:\n").append(fr).append('\n');
                         hzBySettings = fr != null && fr.contains("通道=");
+                        // 华为/荣耀不认 AOSP 的 min/peak_refresh_rate，把设备里所有带 refresh/fps 的键列出来，
+                        // 方便找准厂商键后写进去
+                        rep.append("keys:\n")
+                           .append(ForceHz.run("settings list system | grep -i -E 'refresh|fps|rate'")).append('\n')
+                           .append(ForceHz.run("settings list global | grep -i -E 'refresh|fps'")).append('\n');
                     }
                     rootForceReport = rep.toString();
                     Log.i(TAG, rep.toString());
