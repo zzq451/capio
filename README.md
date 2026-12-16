@@ -1,5 +1,8 @@
 # Capio
 
+> **📱 手机屏幕录制 App（Android）** — 装在手机上，直接录这块屏幕本身。
+> 不是电脑端工具，也不是 OBS 插件；打开就能录，录完还能直接剪。
+
 > **A no-nonsense Android screen recorder.** 120 fps, real bitrate control, honest device limits.
 > 一个不糊弄人的安卓录屏：真帧率、真码率、把设备上限如实告诉你。
 
