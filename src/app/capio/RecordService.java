@@ -66,6 +66,8 @@ public class RecordService extends Service {
     public static volatile Listener listener;
 
     private static final String CHANNEL_ID = "recording";
+    private static final String CHANNEL_DONE = "capio_done";
+    private static final int NOTIF_DONE = 0x4F53;
     private static final int NOTIF_ID = 0x4F52;
 
     private HandlerThread bgThread;
@@ -544,6 +546,7 @@ public class RecordService extends Service {
             });
         }
         try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable t) { }
+        if (!quiet && path != null && path.length() > 0) notifyDone(path);
         stopSelf();
     }
 
@@ -672,10 +675,20 @@ public class RecordService extends Service {
     private void createChannel() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return;
+        try { nm.cancel(NOTIF_DONE); } catch (Throwable ignore) { }
         NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "录屏状态",
                 NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
+        NotificationChannel done = new NotificationChannel(CHANNEL_DONE, "录制完成",
+                NotificationManager.IMPORTANCE_LOW);
+        done.setDescription("录制完成后在通知栏显示，不响铃不弹横幅");
+        done.setShowBadge(false);
+        done.enableVibration(false);
+        done.enableLights(false);
+        done.setSound(null, null);
+        done.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(done);
     }
 
     private void goForeground(String text) {
@@ -684,6 +697,36 @@ public class RecordService extends Service {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         } else {
             startForeground(NOTIF_ID, n);
+        }
+    }
+
+    /** 录制完成后的静默通知：只在通知栏显示，为灵动岛/胶囊类展示留入口 */
+    private void notifyDone(String path) {
+        try {
+            if (path == null || path.length() == 0) return;
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String name = path;
+            int slash = name.lastIndexOf('/');
+            if (slash >= 0 && slash + 1 < name.length()) name = name.substring(slash + 1);
+
+            Intent open = new Intent(this, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 12, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Notification.Builder b = new Notification.Builder(this, CHANNEL_DONE)
+                    .setSmallIcon(R.drawable.ic_notif)
+                    .setContentTitle("录制完成")
+                    .setContentText(name)
+                    .setSubText("Capio")
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(true)
+                    .setContentIntent(pi)
+                    .setPriority(Notification.PRIORITY_LOW);
+            nm.notify(NOTIF_DONE, b.build());
+        } catch (Throwable ignore) {
         }
     }
 
