@@ -312,7 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.88 录制结束后发一条静默通知（只在通知栏显示，不响不弹），为灵动岛类展示预留\\n"
+                .setMessage("v9.89 修复开强制120Hz在无 root 时没走 Shizuku/root 回退；触摸点授权后也走同一通道\n"
+                        + "v9.88 录制结束后发一条静默通知（只在通知栏显示，不响不弹），为灵动岛类展示预留\\n"
                         + "v9.87 横竖屏切换自动适配选区界面，1920×1080 横屏居中不再被缩成 1026\n"
                         + "v9.86 选区新增「居中」按钮；数值框只填宽高时自动等比居中\n"
                         + "v9.85 选区新增「数值…」输入（左,上,宽,高）；修复录制中控制中心无法停止\n"

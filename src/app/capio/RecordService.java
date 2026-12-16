@@ -315,8 +315,11 @@ public class RecordService extends Service {
                            .append(" peak=").append(SysSettings.getInt(RecordService.this, "peak_refresh_rate", -1))
                            .append('\n');
                     }
-                    String viaRoot = ForceHz.run("settings get system peak_refresh_rate");
-                    rep.append("su/shizuku 读 peak=[").append(viaRoot).append("]\n");
+                    if (!hzBySettings) {
+                        String fr = ForceHz.force();
+                        rep.append("fallback ForceHz:\n").append(fr).append('\n');
+                        hzBySettings = fr != null && fr.contains("通道=");
+                    }
                     rootForceReport = rep.toString();
                     Log.i(TAG, rep.toString());
                     Log.i(TAG, "force120: " + rootForceReport);
@@ -346,16 +349,17 @@ public class RecordService extends Service {
                                .append(" readback=").append(SysSettings.getInt(RecordService.this, "show_touches", -1))
                                .append('\n');
                             if (ok && SysSettings.getInt(RecordService.this, "show_touches", 0) == 1) {
-                                rootForceReport = rep.toString();
+                                rootForceReport = (rootForceReport == null ? "" : rootForceReport) + rep.toString();
                                 return;
                             }
                         }
                         prevShowTouches = ForceHz.run("settings get system show_touches");
                         String r1 = ForceHz.run("settings put system show_touches 1");
                         String rb = ForceHz.run("settings get system show_touches");
+                        touchesBySettings = false;
                         rep.append("su/shizuku put=[").append(r1).append("] readback=[").append(rb).append("]\n");
                         touchesSet = true;
-                        rootForceReport = rep.toString();
+                        rootForceReport = (rootForceReport == null ? "" : rootForceReport) + rep.toString();
                         Log.i(TAG, rep.toString());
                     } catch (Throwable t) {
                         rep.append("异常 ").append(t).append('\n');
