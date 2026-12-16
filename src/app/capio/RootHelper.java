@@ -37,6 +37,13 @@ public class RootHelper {
     }
 
     /** 录制开始：把刷新率下限/上限都钉到 120 */
+    private static final String[] VENDOR_KEYS = {
+            "huawei_screen_refresh", "oppo_screen_refresh_rate",
+            "screen_refresh_rate", "miui_screen_refresh_rate"
+    };
+    private static final java.util.HashMap<String, String> prevVendor =
+            new java.util.HashMap<String, String>();
+
     public static String force120() {
         StringBuilder sb = new StringBuilder();
         sb.append("id=").append(su("id")).append('\n');
@@ -44,6 +51,15 @@ public class RootHelper {
         sb.append("put peak_refresh_rate=").append(su("settings put system peak_refresh_rate 120")).append('\n');
         sb.append("read min=").append(su("settings get system min_refresh_rate")).append('\n');
         sb.append("read peak=").append(su("settings get system peak_refresh_rate")).append('\n');
+        for (String k : VENDOR_KEYS) {
+            String v = su("settings get system " + k).trim();
+            if (v.matches("\\d+")) {
+                prevVendor.put(k, v);
+                su("settings put system " + k + " 120");
+                sb.append("vendor ").append(k).append(": ").append(v)
+                  .append(" -> ").append(su("settings get system " + k)).append('\n');
+            }
+        }
         lastReport = sb.toString();
         return lastReport;
     }
@@ -52,5 +68,9 @@ public class RootHelper {
     public static void release() {
         su("settings delete system min_refresh_rate");
         su("settings delete system peak_refresh_rate");
+        for (java.util.Map.Entry<String, String> e : prevVendor.entrySet()) {
+            su("settings put system " + e.getKey() + " " + e.getValue());
+        }
+        prevVendor.clear();
     }
 }

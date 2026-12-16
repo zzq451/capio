@@ -81,6 +81,14 @@ public class ShizukuShell {
         }
     }
 
+    // 各厂商的刷新率键：存在才写（不会凭空创建新键），写之前记下原值以便恢复
+    private static final String[] VENDOR_KEYS = {
+            "huawei_screen_refresh", "oppo_screen_refresh_rate",
+            "screen_refresh_rate", "miui_screen_refresh_rate"
+    };
+    private static final java.util.HashMap<String, String> prevVendor =
+            new java.util.HashMap<String, String>();
+
     public static String force120() {
         StringBuilder sb = new StringBuilder();
         sb.append("uid=").append(exec("id")).append('\n');
@@ -88,6 +96,15 @@ public class ShizukuShell {
         sb.append("put peak=").append(exec("settings put system peak_refresh_rate 120")).append('\n');
         sb.append("get min=").append(exec("settings get system min_refresh_rate")).append('\n');
         sb.append("get peak=").append(exec("settings get system peak_refresh_rate")).append('\n');
+        for (String k : VENDOR_KEYS) {
+            String v = exec("settings get system " + k);
+            if (v != null && v.matches("\\d+")) {
+                prevVendor.put(k, v);
+                String w = exec("settings put system " + k + " 120");
+                sb.append("vendor ").append(k).append(": ").append(v).append(" -> ")
+                        .append(exec("settings get system " + k)).append(w).append('\n');
+            }
+        }
         lastReport = sb.toString();
         return lastReport;
     }
@@ -95,5 +112,9 @@ public class ShizukuShell {
     public static void release() {
         exec("settings delete system min_refresh_rate");
         exec("settings delete system peak_refresh_rate");
+        for (java.util.Map.Entry<String, String> e : prevVendor.entrySet()) {
+            exec("settings put system " + e.getKey() + " " + e.getValue());
+        }
+        prevVendor.clear();
     }
 }
