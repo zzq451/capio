@@ -96,13 +96,23 @@ public class ShizukuShell {
         sb.append("put peak=").append(exec("settings put system peak_refresh_rate 120")).append('\n');
         sb.append("get min=").append(exec("settings get system min_refresh_rate")).append('\n');
         sb.append("get peak=").append(exec("settings get system peak_refresh_rate")).append('\n');
-        for (String k : VENDOR_KEYS) {
-            String v = exec("settings get system " + k);
-            if (v != null && v.matches("\\d+")) {
+        // 通用探测：系统里所有名字带 refresh 的数值键都试一遍（存在且是数字才写），
+        // 覆盖华为/OPPO/小米/vivo 等各家私有键，无需写死
+        String all = exec("settings list system");
+        if (all != null) {
+            for (String line : all.split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                String lk = k.toLowerCase();
+                if (!lk.contains("refresh") || !v.matches("\\d+")) continue;
+                if (k.equals("min_refresh_rate") || k.equals("peak_refresh_rate")) continue;
+                if (prevVendor.containsKey(k)) continue;
                 prevVendor.put(k, v);
-                String w = exec("settings put system " + k + " 120");
+                exec("settings put system " + k + " 120");
                 sb.append("vendor ").append(k).append(": ").append(v).append(" -> ")
-                        .append(exec("settings get system " + k)).append(w).append('\n');
+                        .append(exec("settings get system " + k)).append('\n');
             }
         }
         lastReport = sb.toString();
