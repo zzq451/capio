@@ -384,6 +384,7 @@ public class RecordService extends Service {
                     if (reported) return;
                     state = ST_RECORDING;
                     publishState();
+                    Island.recordingStart();
                     countdownLeft = 0;
                     startedAtElapsed = SystemClock.elapsedRealtime();
                     showBall();
@@ -735,6 +736,7 @@ public class RecordService extends Service {
                     .setContentIntent(pi)
                     .setPriority(Notification.PRIORITY_LOW);
             nm.notify(NOTIF_DONE, b.build());
+            Island.recordingDone(name, 0);
         } catch (Throwable ignore) {
         }
     }
