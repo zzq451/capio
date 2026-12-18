@@ -312,7 +312,10 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.89 修复开强制120Hz在无 root 时没走 Shizuku/root 回退；触摸点授权后也走同一通道\n"
+                .setMessage("v9.92 强制120Hz：动态探测系统里所有含 refresh 的键（存在才写、停止恢复），覆盖 vivo 等厂商\n"
+                        + "v9.91 强制120Hz：自动识别厂商刷新率键（huawei_screen_refresh 等），存在才写，停止恢复原值\n"
+                        + "v9.90 强制120Hz 探测日志：列出系统里带 refresh/fps 的键\n"
+                        + "v9.89 修复开强制120Hz在无 root 时没走 Shizuku/root 回退；触摸点授权后也走同一通道\n"
                         + "v9.88 录制结束后发一条静默通知（只在通知栏显示，不响不弹），为灵动岛类展示预留\\n"
                         + "v9.87 横竖屏切换自动适配选区界面，1920×1080 横屏居中不再被缩成 1026\n"
                         + "v9.86 选区新增「居中」按钮；数值框只填宽高时自动等比居中\n"
