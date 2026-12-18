@@ -51,9 +51,16 @@ public class RootHelper {
         sb.append("put peak_refresh_rate=").append(su("settings put system peak_refresh_rate 120")).append('\n');
         sb.append("read min=").append(su("settings get system min_refresh_rate")).append('\n');
         sb.append("read peak=").append(su("settings get system peak_refresh_rate")).append('\n');
-        for (String k : VENDOR_KEYS) {
-            String v = su("settings get system " + k).trim();
-            if (v.matches("\\d+")) {
+        String all = su("settings list system");
+        if (all != null) {
+            for (String line : all.split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                if (!k.toLowerCase().contains("refresh") || !v.matches("\\d+")) continue;
+                if (k.equals("min_refresh_rate") || k.equals("peak_refresh_rate")) continue;
+                if (prevVendor.containsKey(k)) continue;
                 prevVendor.put(k, v);
                 su("settings put system " + k + " 120");
                 sb.append("vendor ").append(k).append(": ").append(v)
