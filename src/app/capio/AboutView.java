@@ -312,7 +312,8 @@ public class AboutView extends LinearLayout {
     private void showChangelog() {
         new android.app.AlertDialog.Builder(act)
                 .setTitle("更新日志")
-                .setMessage("v9.94 文案：强制 120Hz 改为「强制到达设置帧率」；提示同步更新\n"
+                .setMessage("v9.95 引导页新增「后台弹出界面」权限项（部分机型）；自定码率上限收口到 120 Mbps，避免 200M 花屏\n"
+                        + "v9.94 文案：强制 120Hz 改为「强制到达设置帧率」；提示同步更新\n"
                         + "v9.93 新增各厂商「岛」适配层（默认空实现，不影响现有录制与通知）\n"
                         + "v9.92 强制120Hz：动态探测系统里所有含 refresh 的键（存在才写、停止恢复），覆盖 vivo 等厂商\n"
                         + "v9.91 强制120Hz：自动识别厂商刷新率键（huawei_screen_refresh 等），存在才写，停止恢复原值\n"
