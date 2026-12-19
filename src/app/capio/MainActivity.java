@@ -767,6 +767,36 @@ public class MainActivity extends Activity {
         sb.append("lastErr=").append(RecordService.lastError).append('\n');
         sb.append("--- engine log ---\n").append(RecorderEngine.lastRunLog).append('\n');
         sb.append("lastFile=").append(RecordService.lastFile).append('\n');
+        // 颜色检测：读回刚录完文件的色彩元数据 + 屏幕比例，判断竖屏偏色是否出在文件标记/缩放路径
+        try {
+            if (RecordService.lastFile != null && RecordService.lastFile.length() > 0) {
+                android.media.MediaExtractor ex = new android.media.MediaExtractor();
+                ex.setDataSource(RecordService.lastFile);
+                for (int ti = 0; ti < ex.getTrackCount(); ti++) {
+                    android.media.MediaFormat mf = ex.getTrackFormat(ti);
+                    String mime = mf.getString(android.media.MediaFormat.KEY_MIME);
+                    if (mime == null || !mime.startsWith("video/")) continue;
+                    int cw = mf.containsKey(android.media.MediaFormat.KEY_WIDTH)
+                            ? mf.getInteger(android.media.MediaFormat.KEY_WIDTH) : 0;
+                    int ch = mf.containsKey(android.media.MediaFormat.KEY_HEIGHT)
+                            ? mf.getInteger(android.media.MediaFormat.KEY_HEIGHT) : 0;
+                    int st = mf.containsKey(android.media.MediaFormat.KEY_COLOR_STANDARD)
+                            ? mf.getInteger(android.media.MediaFormat.KEY_COLOR_STANDARD) : -1;
+                    int tr = mf.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER)
+                            ? mf.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER) : -1;
+                    int rg = mf.containsKey(android.media.MediaFormat.KEY_COLOR_RANGE)
+                            ? mf.getInteger(android.media.MediaFormat.KEY_COLOR_RANGE) : -1;
+                    sb.append("colorCheck: ").append(cw).append('x').append(ch)
+                            .append(" standard=").append(st)
+                            .append(" transfer=").append(tr)
+                            .append(" range=").append(rg)
+                            .append(" portrait=").append(ch > cw ? 1 : 0).append('\n');
+                }
+                ex.release();
+            }
+        } catch (Throwable t) {
+            sb.append("colorCheck: err=").append(t).append('\n');
+        }
         try {
             int[] c = buildCfg();
             sb.append("cfg=");
