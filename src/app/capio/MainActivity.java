@@ -1379,10 +1379,11 @@ public class MainActivity extends Activity {
                                     android.net.Uri.parse("mailto:1599487358@qq.com"));
                             m.putExtra(Intent.EXTRA_SUBJECT, "Capio " + type);
                             m.putExtra(Intent.EXTRA_TEXT, et.getText().toString());
-                            startActivity(m);
+                            // 让用户选任意邮件客户端（QQ / Gmail / 系统邮件 等都能发）
+                            startActivity(Intent.createChooser(m, "选择邮件应用"));
                         } catch (Throwable t) {
                             Toast.makeText(MainActivity.this,
-                                    "没有邮件应用，邮箱是 1599487358@qq.com", Toast.LENGTH_LONG).show();
+                                    "没有可用的邮件应用，请手动发送到 1599487358@qq.com", Toast.LENGTH_LONG).show();
                         }
                     }
                 })
