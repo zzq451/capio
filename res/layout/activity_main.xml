@@ -545,7 +545,7 @@
                     android:trackTint="@color/switch_track"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="录制时强制 120Hz（需 root 或系统设置权限）"
+                    android:text="强制到达设置帧率（需 root 或系统设置权限）"
                     android:textColor="@color/text"
                     android:textSize="13.5sp"
                     android:paddingTop="6dp"
@@ -607,7 +607,7 @@
                 <TextView
                     android:id="@+id/tvSysHint"
                     style="@style/Hint"
-                    android:text="提示：强制 120Hz 和系统触摸点依赖系统设置，部分机型（尤其 EMUI）会忽略；无效时改用 Shizuku 或上面的无障碍触点。" />
+                    android:text="提示：强制帧率与系统触摸点依赖系统设置，部分机型会忽略；无效时改用 Shizuku 或上面的无障碍触点。" />
 
                 <Switch
                     android:id="@+id/swTouches"
