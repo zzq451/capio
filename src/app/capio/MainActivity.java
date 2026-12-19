@@ -1825,7 +1825,7 @@ public class MainActivity extends Activity {
         }
         // 480/720/1080 这几个预设超过屏幕时保持 1:1（无意义放大）；
         // 4K 是用户显式要求，允许放大，最终由编码器上限决定
-        if (scale > 1.0 && id != R.id.rRes4k) scale = 1.0;
+        if (scale > 1.0 && id != R.id.rRes4k && id != R.id.rRes2k) scale = 1.0;
         int w = (int) Math.round(canvasW * scale);
         int h = (int) Math.round(canvasH * scale);
         return new int[]{even(w), even(h)};
