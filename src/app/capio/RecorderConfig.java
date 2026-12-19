@@ -48,6 +48,7 @@ public class RecorderConfig {
     public static int[] cropRect = null;
     public static boolean noClamp = false;   // true = 分辨率不收口
     public static boolean noClampFps = false; // true = 帧率不收口
+    public static int screenW = 0, screenH = 0;  // 屏幕分辨率，用于「原生尺寸」例外
 
     public static final int IDX_W = 0;
     public static final int IDX_H = 1;
