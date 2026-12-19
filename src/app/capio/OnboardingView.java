@@ -271,7 +271,7 @@ public class OnboardingView extends LinearLayout {
             }
         }, micOk());
 
-        addPerm(p, "后台弹出界面（部分机型）", "部分机型需要：控制中心瓷砖和快捷方式才能在后台弹出选区/授权", new OnClickListener() {
+        addPerm(p, "后台弹出界面（部分机型）", "部分机型需要：控制中心瓷砖和快捷方式才能在后台弹出选区/授权（系统不提供检测，请手动确认）", new OnClickListener() {
             @Override public void onClick(View v) {
                 try {
                     act.startActivity(new android.content.Intent(
@@ -329,7 +329,7 @@ public class OnboardingView extends LinearLayout {
         tt.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView go = new TextView(act);
-        go.setText(granted ? "已开启 ✓" : "去开启 ›");
+        go.setText(granted ? "已开启 ✓" : "去设置 ›");
         go.setTextSize(13);
         go.setTextColor(act.getColor(granted ? R.color.text_dim : R.color.text));
         go.setPadding(dp(10), dp(5), dp(10), dp(5));
