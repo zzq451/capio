@@ -23,8 +23,13 @@ public class AboutView extends LinearLayout {
     private Runnable supportOpener;
     private Runnable onboardOpener;
     private Runnable updateOpener;
+    private Runnable feedbackOpener;
     private LinearLayout root;
     private String version = "?";
+
+    public void setFeedbackOpener(Runnable r) {
+        this.feedbackOpener = r;
+    }
 
     public void setUpdateOpener(Runnable r) {
         this.updateOpener = r;
@@ -123,6 +128,11 @@ public class AboutView extends LinearLayout {
                 "本应用仅用于录制你有权录制的内容。请遵守所在地法律法规与他人隐私，"
                         + "不要用于未经许可的录制与传播。因使用本应用产生的一切后果由使用者自行承担。");
 
+        row("意见反馈", "", new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (feedbackOpener != null) feedbackOpener.run();
+            }
+        });
         row("检查更新", "", new OnClickListener() {
             @Override public void onClick(View v) {
                 if (updateOpener != null) updateOpener.run();

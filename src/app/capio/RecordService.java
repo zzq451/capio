@@ -76,6 +76,7 @@ public class RecordService extends Service {
     private RecorderEngine engine;
     private boolean reported;
     private boolean forceHzUsed;
+    private long lastHzRetry;
     private MediaProjection projection;
     private RecorderConfig activeCfg;
     private boolean segmentNext;
@@ -117,6 +118,14 @@ public class RecordService extends Service {
                     liveFps = el > 500 ? (float) (e.getFrameCount() * 1000.0 / el) : 0f;
                 }
                 panelHz = readPanelHz();
+                // 系统录屏时会偷偷把面板压回 60Hz：强制帧率开着就每 3 秒重写一次，试着顶回去
+                if (forceHzUsed && panelHz > 0 && panelHz < 100f
+                        && SystemClock.elapsedRealtime() - lastHzRetry > 3000) {
+                    lastHzRetry = SystemClock.elapsedRealtime();
+                    bg.post(new Runnable() {
+                        @Override public void run() { ForceHz.force(); }
+                    });
+                }
                 StringBuilder line = new StringBuilder("正在录屏  ").append(mmss(ms));
                 if (panelHz > 0) line.append("  ·  屏 ").append(Math.round(panelHz)).append("Hz");
                 if (liveFps > 0) line.append("  ·  录入 ").append(Math.round(liveFps)).append("fps");

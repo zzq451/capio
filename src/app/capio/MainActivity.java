@@ -1275,6 +1275,9 @@ public class MainActivity extends Activity {
         aboutView.setSupportOpener(new Runnable() {
             @Override public void run() { showSupport(); }
         });
+        aboutView.setFeedbackOpener(new Runnable() {
+            @Override public void run() { showFeedback(); }
+        });
         aboutView.setUpdateOpener(new Runnable() {
             @Override public void run() { checkUpdate(); }
         });
@@ -1344,6 +1347,60 @@ public class MainActivity extends Activity {
         } catch (Throwable ignore) {
         }
         spinGear();
+    }
+
+    /** 意见反馈：选类型 → 填内容 → 打开 GitHub Issues 新建页（预填标题/正文） */
+    private void showFeedback() {
+        final String[] types = {"Bug 反馈", "功能建议", "优化 / 其他"};
+        new AlertDialog.Builder(this)
+                .setTitle("意见反馈")
+                .setItems(types, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        showFeedbackInput(types[which]);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showFeedbackInput(final String type) {
+        final EditText et = new EditText(this);
+        et.setHint("遇到什么问题 / 想加什么功能，越具体越好…");
+        et.setMinLines(4);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        new AlertDialog.Builder(this)
+                .setTitle(type)
+                .setView(et)
+                .setPositiveButton("提交", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String text = et.getText().toString().trim();
+                        if (text.length() == 0) {
+                            Toast.makeText(MainActivity.this, "还没写内容", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        String body = "[" + type + "]\n" + text
+                                + "\n\n---\n版本: " + versionName()
+                                + "\n机型: " + android.os.Build.MODEL
+                                + "\n系统: Android " + android.os.Build.VERSION.RELEASE;
+                        try {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                    getSystemService(CLIPBOARD_SERVICE);
+                            if (cm != null) cm.setPrimaryClip(
+                                    android.content.ClipData.newPlainText("capio-feedback", body));
+                        } catch (Throwable ignore) { }
+                        try {
+                            String url = "https://github.com/zzq451/capio/issues/new"
+                                    + "?title=" + android.net.Uri.encode("[" + type + "]")
+                                    + "&body=" + android.net.Uri.encode(body);
+                            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                        } catch (Throwable t) {
+                            Toast.makeText(MainActivity.this,
+                                    "已复制到剪贴板，可手动发到 GitHub Issues", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void checkUpdate() {
