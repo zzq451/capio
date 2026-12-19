@@ -271,6 +271,16 @@ public class OnboardingView extends LinearLayout {
             }
         }, micOk());
 
+        addPerm(p, "后台弹出界面（部分机型）", "华为/荣耀等机型需要：控制中心瓷砖和快捷方式才能在后台弹出选区/授权", new OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    act.startActivity(new android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:" + act.getPackageName())));
+                } catch (Throwable t) { toast("打不开应用详情：" + t.getMessage()); }
+            }
+        }, false);
+
         addPerm(p, "通知", "录制计时与停止按钮常驻通知栏", new OnClickListener() {
             @Override public void onClick(View v) {
                 try {
