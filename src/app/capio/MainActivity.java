@@ -771,7 +771,9 @@ public class MainActivity extends Activity {
         try {
             if (RecordService.lastFile != null && RecordService.lastFile.length() > 0) {
                 android.media.MediaExtractor ex = new android.media.MediaExtractor();
-                ex.setDataSource(RecordService.lastFile);
+                String fp = RecordService.lastFile;
+                if (!fp.startsWith("/")) fp = "/storage/emulated/0/" + fp;
+                ex.setDataSource(fp);
                 for (int ti = 0; ti < ex.getTrackCount(); ti++) {
                     android.media.MediaFormat mf = ex.getTrackFormat(ti);
                     String mime = mf.getString(android.media.MediaFormat.KEY_MIME);
