@@ -261,6 +261,15 @@ public class CodecProbe {
             th = alignDown(Math.min(eh, 720), ha);
         }
 
+        // 实测：上报高度上限 2176 的编码器仍能编 1080x2340 原生竖屏（别的录屏软件也是这么录的），
+        // 只要请求的就是屏幕本身尺寸，就按原生放行，不再误收口
+        if (!ok && ew == app.capio.RecorderConfig.screenW
+                && eh == app.capio.RecorderConfig.screenH) {
+            tw = ew;
+            th = eh;
+            ok = true;
+        }
+
         int tf = ef;
         try {
             Range<Double> fr = vc.getSupportedFrameRatesFor(tw, th);
