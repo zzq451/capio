@@ -180,7 +180,7 @@ public class CodecProbe {
                 MediaCodecInfo.VideoCapabilities vc = vcOf(ci, mime);
                 try {
                     Range<Double> fr = vc.getSupportedFrameRatesFor(ew, eh);
-                    if (fr != null && fr.getUpper() != null) {
+                    if (fr != null && fr.getUpper() != null && !app.capio.RecorderConfig.noClampFps) {
                         int up = (int) Math.floor(fr.getUpper());
                         if (up >= 1 && p.fps > up) {
                             p.fps = up;
@@ -264,7 +264,9 @@ public class CodecProbe {
         int tf = ef;
         try {
             Range<Double> fr = vc.getSupportedFrameRatesFor(tw, th);
-            if (tf > fr.getUpper()) tf = (int) Math.max(1, Math.floor(fr.getUpper()));
+            if (!app.capio.RecorderConfig.noClampFps && tf > fr.getUpper()) {
+                tf = (int) Math.max(1, Math.floor(fr.getUpper()));
+            }
         } catch (Throwable ignore) {
         }
 

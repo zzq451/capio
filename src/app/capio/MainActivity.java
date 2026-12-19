@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
     private Switch swCq;
     private Switch swCfr;
     private Switch swClamp;
+    private Switch swClampFps;
     private Switch swTouches;
     private Switch swSplit;
     private Switch swBall;
@@ -348,6 +349,7 @@ public class MainActivity extends Activity {
         swCq = new Switch(this);   // CQ 已并入码率模式
         swCfr = (Switch) findViewById(R.id.swCfr);
         swClamp = (Switch) findViewById(R.id.swClamp);
+        swClampFps = (Switch) findViewById(R.id.swClampFps);
         swTouches = (Switch) findViewById(R.id.swTouches);
         swSplit = (Switch) findViewById(R.id.swSplit);
         swBall = (Switch) findViewById(R.id.swBall);
@@ -485,6 +487,12 @@ public class MainActivity extends Activity {
         swClamp.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean v) {
                 RecorderConfig.noClamp = !v;
+                updateInfo();
+            }
+        });
+        swClampFps.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean v) {
+                RecorderConfig.noClampFps = !v;
                 updateInfo();
             }
         });
@@ -904,6 +912,7 @@ public class MainActivity extends Activity {
                     .putBoolean("cq", swCq.isChecked())
                     .putBoolean("cfr", swCfr.isChecked())
                     .putBoolean("noClamp", !swClamp.isChecked())
+                    .putBoolean("noClampFps", !swClampFps.isChecked())
                     .putBoolean("rootHz", swRootHz.isChecked())
                     .putBoolean("touches", swTouches.isChecked())
                     .putBoolean("split", swSplit.isChecked())
@@ -949,6 +958,7 @@ public class MainActivity extends Activity {
             swCq.setChecked(p.getBoolean("cq", false));
             swCfr.setChecked(p.getBoolean("cfr", false));
             swClamp.setChecked(!p.getBoolean("noClamp", false));
+            swClampFps.setChecked(!p.getBoolean("noClampFps", false));
             swRootHz.setChecked(p.getBoolean("rootHz", false));
             swTouches.setChecked(p.getBoolean("touches", false));
             swSplit.setChecked(p.getBoolean("split", false));
@@ -997,6 +1007,7 @@ public class MainActivity extends Activity {
         swCq.setChecked(false);
         swCfr.setChecked(false);
         swClamp.setChecked(true);
+        swClampFps.setChecked(true);
         swRootHz.setChecked(false);
         swTouches.setChecked(false);
         swSplit.setChecked(false);
@@ -1935,6 +1946,7 @@ public class MainActivity extends Activity {
 
     private void updateInfo() {
         if (swClamp != null) RecorderConfig.noClamp = !swClamp.isChecked();
+        if (swClampFps != null) RecorderConfig.noClampFps = !swClampFps.isChecked();
         int[] s = pickSize();
         int fps = pickFps();
         CodecProbe.Plan eff = (s == null) ? null : planFor(s[0], s[1], fps);

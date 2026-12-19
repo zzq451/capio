@@ -46,7 +46,8 @@ public class RecorderConfig {
      * 放在静态字段上，这样不用改 int[] 配置数组的签名。
      */
     public static int[] cropRect = null;
-    public static boolean noClamp = false;   // true = 不收口
+    public static boolean noClamp = false;   // true = 分辨率不收口
+    public static boolean noClampFps = false; // true = 帧率不收口
 
     public static final int IDX_W = 0;
     public static final int IDX_H = 1;
