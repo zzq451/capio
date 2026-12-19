@@ -1354,7 +1354,6 @@ public class MainActivity extends Activity {
         final String[] types = {"Bug 反馈", "功能建议", "优化 / 其他"};
         new AlertDialog.Builder(this)
                 .setTitle("意见反馈")
-                .setMessage("也可以直接发邮件到 1599487358@qq.com")
                 .setItems(types, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         showFeedbackInput(types[which]);
@@ -1371,6 +1370,7 @@ public class MainActivity extends Activity {
         et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         new AlertDialog.Builder(this)
                 .setTitle(type)
+                .setMessage("可直接提交到 GitHub，或发邮件到 1599487358@qq.com")
                 .setView(et)
                 .setNeutralButton("发邮件", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
