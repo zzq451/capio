@@ -169,12 +169,25 @@ public class CodecProbe {
         int eh = even(h);
         int ef = fps > 0 ? fps : 30;
         if (app.capio.RecorderConfig.noClamp) {
-            // 用户关掉收口：按请求尺寸直接配，编码器不支持就让它失败/报错
+            // 用户关掉收口（不想掉分辨率）：保留尺寸，把帧率降到该编码器在该尺寸下能做到的最大值
             p.w = ew; p.h = eh; p.fps = ef; p.adjusted = false;
             MediaCodecInfo ci = choose(mime, ew, eh, ef);
+            if (ci == null) ci = choose(mime, ew, eh, Math.min(ef, 30));
+            if (ci == null) ci = choose(mime, ew, eh, 15);
             if (ci != null) {
                 p.codecName = ci.getName();
                 try { p.hardware = ci.isHardwareAccelerated(); } catch (Throwable ignore) { }
+                MediaCodecInfo.VideoCapabilities vc = vcOf(ci, mime);
+                try {
+                    Range<Double> fr = vc.getSupportedFrameRatesFor(ew, eh);
+                    if (fr != null && fr.getUpper() != null) {
+                        int up = (int) Math.floor(fr.getUpper());
+                        if (up >= 1 && p.fps > up) {
+                            p.fps = up;
+                            p.adjusted = true;      // 只降了帧率，分辨率没变
+                        }
+                    }
+                } catch (Throwable ignore) { }
             }
             return p;
         }
