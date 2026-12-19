@@ -389,7 +389,7 @@ public class RecorderEngine {
         } catch (Throwable ignore) { }
         // 录屏是 BT.709 全范围；不声明的话编码器默认按 BT.601 限制范围写，画面会发灰发闷
         try {
-            vf.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC);
+            vf.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709);
             vf.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
             vf.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
         } catch (Throwable ignore) { }
