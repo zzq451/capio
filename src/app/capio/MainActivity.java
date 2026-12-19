@@ -283,7 +283,9 @@ public class MainActivity extends Activity {
     /** 按编码器真实能力收口：选码器 + 尺寸/帧率 */
     private CodecProbe.Plan planFor(int w, int h, int fps) {
         String mime = mimeOf(pickCodec());
-        String key = mime + "|" + w + "|" + h + "|" + fps;
+        String key = mime + "|" + w + "|" + h + "|" + fps
+                + "|" + (RecorderConfig.noClamp ? 1 : 0)
+                + "|" + (RecorderConfig.noClampFps ? 1 : 0);
         if (key.equals(fitKey) && planVal != null) return planVal;
         planVal = CodecProbe.plan(mime, w, h, fps);
         fitKey = key;
