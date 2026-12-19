@@ -1800,10 +1800,7 @@ public class MainActivity extends Activity {
         if (raw.length() > 0) {
             try {
                 int v = Integer.parseInt(raw);
-                if (v >= 200 && v <= 400000) {
-                    // 高于 120 Mbps 时编码器会花屏/糊（高通 1080p 实测），收口到 120
-                    return Math.min(v, 120000);
-                }
+                if (v >= 200 && v <= 400000) return v;
             } catch (Throwable ignored) {
             }
         }

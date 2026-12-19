@@ -372,16 +372,19 @@ public class RecorderEngine {
         try { vf.setInteger("max-bitrate", cfg.bitrate); } catch (Throwable ignore) { }
         // 显式抬高 profile / level：低 Level 对码率有硬上限，会挡住高码率
         try {
+            int hiBit = cfg.bitrate > 100000000 ? 1 : 0;
             if (cfg.codec == RecorderConfig.CODEC_HEVC) {
                 vf.setInteger(MediaFormat.KEY_PROFILE,
                         android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain);
-                vf.setInteger(MediaFormat.KEY_LEVEL,
-                        android.media.MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51);
+                vf.setInteger(MediaFormat.KEY_LEVEL, hiBit == 1
+                        ? android.media.MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel61
+                        : android.media.MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51);
             } else {
                 vf.setInteger(MediaFormat.KEY_PROFILE,
                         android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
-                vf.setInteger(MediaFormat.KEY_LEVEL,
-                        android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51);
+                vf.setInteger(MediaFormat.KEY_LEVEL, hiBit == 1
+                        ? android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel52
+                        : android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51);
             }
         } catch (Throwable ignore) { }
         // 录屏是 BT.709 全范围；不声明的话编码器默认按 BT.601 限制范围写，画面会发灰发闷
