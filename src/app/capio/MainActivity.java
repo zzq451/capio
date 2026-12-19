@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
     private static final String GITHUB_URL = "";
 
     private static final int[] RES_IDS = {R.id.rRes480, R.id.rRes720, R.id.rRes1080,
-            R.id.rRes4k, R.id.rResNative, R.id.rRes2k};
+            R.id.rRes2k, R.id.rRes4k, R.id.rResNative};
     private static final int[] FPS_IDS = {R.id.rFps15, R.id.rFps24, R.id.rFps30,
             R.id.rFps60, R.id.rFps90, R.id.rFps120};
     private static final int[] BR_IDS = {R.id.rBr4, R.id.rBr8, R.id.rBr16,
@@ -117,6 +117,7 @@ public class MainActivity extends Activity {
     private Switch swRootHz;
     private Switch swCq;
     private Switch swCfr;
+    private Switch swClamp;
     private Switch swTouches;
     private Switch swSplit;
     private Switch swBall;
@@ -346,6 +347,7 @@ public class MainActivity extends Activity {
         swRootHz = (Switch) findViewById(R.id.swRootHz);
         swCq = new Switch(this);   // CQ 已并入码率模式
         swCfr = (Switch) findViewById(R.id.swCfr);
+        swClamp = (Switch) findViewById(R.id.swClamp);
         swTouches = (Switch) findViewById(R.id.swTouches);
         swSplit = (Switch) findViewById(R.id.swSplit);
         swBall = (Switch) findViewById(R.id.swBall);
@@ -479,6 +481,12 @@ public class MainActivity extends Activity {
         });
         swCfr.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean v) { updateInfo(); }
+        });
+        swClamp.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean v) {
+                RecorderConfig.noClamp = !v;
+                updateInfo();
+            }
         });
         rgFps.setOnCheckedChangeListener(l);
         rgBitrate.setOnCheckedChangeListener(l);
@@ -895,6 +903,7 @@ public class MainActivity extends Activity {
                     .putInt("delay", indexOf(DELAY_IDS, rgDelay.getCheckedRadioButtonId()))
                     .putBoolean("cq", swCq.isChecked())
                     .putBoolean("cfr", swCfr.isChecked())
+                    .putBoolean("noClamp", !swClamp.isChecked())
                     .putBoolean("rootHz", swRootHz.isChecked())
                     .putBoolean("touches", swTouches.isChecked())
                     .putBoolean("split", swSplit.isChecked())
@@ -939,6 +948,7 @@ public class MainActivity extends Activity {
             checkIfIn(DELAY_IDS, p.getInt("delay", 0));
             swCq.setChecked(p.getBoolean("cq", false));
             swCfr.setChecked(p.getBoolean("cfr", false));
+            swClamp.setChecked(!p.getBoolean("noClamp", false));
             swRootHz.setChecked(p.getBoolean("rootHz", false));
             swTouches.setChecked(p.getBoolean("touches", false));
             swSplit.setChecked(p.getBoolean("split", false));
@@ -986,6 +996,7 @@ public class MainActivity extends Activity {
         rgDelay.check(R.id.rDelay0);
         swCq.setChecked(false);
         swCfr.setChecked(false);
+        swClamp.setChecked(true);
         swRootHz.setChecked(false);
         swTouches.setChecked(false);
         swSplit.setChecked(false);
@@ -1015,7 +1026,7 @@ public class MainActivity extends Activity {
         switch (kind) {
             case 0:
                 title = "分辨率";
-                items = new String[]{"480P", "720P", "1080P", "4K", "原始", "2K", "自定义…"};
+                items = new String[]{"480P", "720P", "1080P", "2K", "4K", "原始", "自定义…"};
                 checked = resIndex();
                 anchor = rowResolution;
                 break;
@@ -1517,9 +1528,9 @@ public class MainActivity extends Activity {
                     case 0: rgRes.check(R.id.rRes480); break;
                     case 1: rgRes.check(R.id.rRes720); break;
                     case 2: rgRes.check(R.id.rRes1080); break;
-                    case 3: rgRes.check(R.id.rRes4k); break;
-                    case 4: rgRes.check(R.id.rResNative); break;
-                    case 5: rgRes.check(R.id.rRes2k); break;
+                    case 3: rgRes.check(R.id.rRes2k); break;
+                    case 4: rgRes.check(R.id.rRes4k); break;
+                    case 5: rgRes.check(R.id.rResNative); break;
                     default: askCustomResolution(); break;
                 }
                 break;
@@ -1647,9 +1658,9 @@ public class MainActivity extends Activity {
         int id = rgRes.getCheckedRadioButtonId();
         if (id == R.id.rRes480) return 0;
         if (id == R.id.rRes720) return 1;
-        if (id == R.id.rRes4k) return 3;
-        if (id == R.id.rResNative) return 4;
-        if (id == R.id.rRes2k) return 5;
+        if (id == R.id.rRes2k) return 3;
+        if (id == R.id.rRes4k) return 4;
+        if (id == R.id.rResNative) return 5;
         return 2;
     }
 
@@ -1923,6 +1934,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateInfo() {
+        if (swClamp != null) RecorderConfig.noClamp = !swClamp.isChecked();
         int[] s = pickSize();
         int fps = pickFps();
         CodecProbe.Plan eff = (s == null) ? null : planFor(s[0], s[1], fps);
