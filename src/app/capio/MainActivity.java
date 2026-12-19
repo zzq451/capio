@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
     private static final String GITHUB_URL = "";
 
     private static final int[] RES_IDS = {R.id.rRes480, R.id.rRes720, R.id.rRes1080,
-            R.id.rRes4k, R.id.rResNative};
+            R.id.rRes4k, R.id.rResNative, R.id.rRes2k};
     private static final int[] FPS_IDS = {R.id.rFps15, R.id.rFps24, R.id.rFps30,
             R.id.rFps60, R.id.rFps90, R.id.rFps120};
     private static final int[] BR_IDS = {R.id.rBr4, R.id.rBr8, R.id.rBr16,
@@ -139,6 +139,8 @@ public class MainActivity extends Activity {
     private TextView valCrop;
     /** 0=全屏 1=上半 2=下半 3=左半 4=右半 */
     private int cropMode = 0;
+    private final java.util.ArrayList<Integer> extraFpsIds = new java.util.ArrayList<Integer>();
+    private final java.util.ArrayList<Integer> extraFpsVals = new java.util.ArrayList<Integer>();
     private static final String[] CROP_LABEL =
             {"全屏", "上半屏", "下半屏", "左半屏", "右半屏", "自定义…"};
     private int[] cropCustomRect;
@@ -200,6 +202,7 @@ public class MainActivity extends Activity {
         requestHighRefresh();
         readScreenSize();
         bindViews();
+        addExtraFpsOptions();
         applyDefaults();
         setupOverlay();
         wireListeners();
@@ -403,6 +406,35 @@ public class MainActivity extends Activity {
                         }
                     }
                 }, 500);
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /** 按屏幕支持的刷新率补充 >120 的帧率选项（144/165/240 等） */
+    private void addExtraFpsOptions() {
+        try {
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+            android.view.Display d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d == null) return;
+            android.view.Display.Mode[] modes = d.getSupportedModes();
+            java.util.TreeSet<Integer> set = new java.util.TreeSet<Integer>();
+            for (android.view.Display.Mode m : modes) {
+                int hz = Math.round(m.getRefreshRate());
+                if (hz > 120 && hz <= 360) set.add(hz);
+            }
+            for (int hz : set) {
+                android.widget.RadioButton rb = new android.widget.RadioButton(this);
+                int id = android.view.View.generateViewId();
+                rb.setId(id);
+                rb.setText(hz + " fps");
+                rb.setTextSize(14);
+                rb.setTextColor(getColor(R.color.text));
+                rb.setMinHeight(dp(44));
+                rgFps.addView(rb);
+                extraFpsIds.add(id);
+                extraFpsVals.add(hz);
             }
         } catch (Throwable ignore) {
         }
@@ -851,7 +883,7 @@ public class MainActivity extends Activity {
                     .putInt("ori", indexOf(ORI_IDS, rgOri.getCheckedRadioButtonId()))
                     .putInt("res", indexOf(RES_IDS, rgRes.getCheckedRadioButtonId()))
                     .putString("resCustom", etResolution.getText().toString())
-                    .putInt("fps", indexOf(FPS_IDS, rgFps.getCheckedRadioButtonId()))
+                    .putInt("fps", fpsIndex())
                     .putInt("br", indexOf(BR_IDS, rgBitrate.getCheckedRadioButtonId()))
                     .putInt("brMode", brMode)
                     .putString("brCustom", etBitrate.getText().toString())
@@ -888,7 +920,13 @@ public class MainActivity extends Activity {
             checkIfIn(RES_IDS, p.getInt("res", 2));
             String rc = p.getString("resCustom", "");
             if (rc != null && rc.length() > 0) etResolution.setText(rc);
-            checkIfIn(FPS_IDS, p.getInt("fps", 3));
+            {
+                int fi = p.getInt("fps", 3);
+                if (fi >= 0 && fi < FPS_IDS.length) checkIfIn(FPS_IDS, fi);
+                else if (fi - FPS_IDS.length >= 0 && fi - FPS_IDS.length < extraFpsIds.size()) {
+                    rgFps.check(extraFpsIds.get(fi - FPS_IDS.length));
+                }
+            }
             checkIfIn(BR_IDS, p.getInt("br", 3));
             brMode = p.getInt("brMode", 0);
             String bc = p.getString("brCustom", "");
@@ -977,16 +1015,23 @@ public class MainActivity extends Activity {
         switch (kind) {
             case 0:
                 title = "分辨率";
-                items = new String[]{"480P", "720P", "1080P", "4K", "原始", "自定义…"};
+                items = new String[]{"480P", "720P", "1080P", "4K", "原始", "2K", "自定义…"};
                 checked = resIndex();
                 anchor = rowResolution;
                 break;
-            case 1:
+            case 1: {
                 title = "帧率";
-                items = new String[]{"15 fps", "24 fps", "30 fps", "60 fps", "90 fps", "120 fps"};
+                int[] base = {15, 24, 30, 60, 90, 120};
+                String[] all = new String[base.length + extraFpsVals.size()];
+                for (int i = 0; i < base.length; i++) all[i] = base[i] + " fps";
+                for (int i = 0; i < extraFpsVals.size(); i++) {
+                    all[base.length + i] = extraFpsVals.get(i) + " fps";
+                }
+                items = all;
                 checked = fpsIndex();
                 anchor = rowFps;
                 break;
+            }
             case 2:
                 title = "码率";
                 items = new String[]{"4 Mbps", "8 Mbps", "16 Mbps", "30 Mbps", "60 Mbps", "100 Mbps", "自定义…"};
@@ -1474,12 +1519,18 @@ public class MainActivity extends Activity {
                     case 2: rgRes.check(R.id.rRes1080); break;
                     case 3: rgRes.check(R.id.rRes4k); break;
                     case 4: rgRes.check(R.id.rResNative); break;
+                    case 5: rgRes.check(R.id.rRes2k); break;
                     default: askCustomResolution(); break;
                 }
                 break;
             case 1: {
                 int[] ids = {R.id.rFps15, R.id.rFps24, R.id.rFps30, R.id.rFps60, R.id.rFps90, R.id.rFps120};
-                rgFps.check(ids[Math.max(0, Math.min(ids.length - 1, which))]);
+                if (which < ids.length) {
+                    rgFps.check(ids[Math.max(0, which)]);
+                } else {
+                    int i = which - ids.length;
+                    if (i >= 0 && i < extraFpsIds.size()) rgFps.check(extraFpsIds.get(i));
+                }
                 break;
             }
             case 2:
@@ -1598,6 +1649,7 @@ public class MainActivity extends Activity {
         if (id == R.id.rRes720) return 1;
         if (id == R.id.rRes4k) return 3;
         if (id == R.id.rResNative) return 4;
+        if (id == R.id.rRes2k) return 5;
         return 2;
     }
 
@@ -1608,6 +1660,9 @@ public class MainActivity extends Activity {
         if (id == R.id.rFps30) return 2;
         if (id == R.id.rFps90) return 4;
         if (id == R.id.rFps120) return 5;
+        for (int i = 0; i < extraFpsIds.size(); i++) {
+            if (extraFpsIds.get(i) == id) return 6 + i;
+        }
         return 3;
     }
 
@@ -1752,6 +1807,8 @@ public class MainActivity extends Activity {
             scale = 1080.0 / canvasShort;
         } else if (id == R.id.rRes4k) {
             scale = 3840.0 / canvasLong;
+        } else if (id == R.id.rRes2k) {
+            scale = 1440.0 / canvasShort;
         } else {
             return new int[]{even(canvasW), even(canvasH)};
         }
@@ -1791,6 +1848,9 @@ public class MainActivity extends Activity {
         if (id == R.id.rFps30) return 30;
         if (id == R.id.rFps60) return 60;
         if (id == R.id.rFps90) return 90;
+        for (int i = 0; i < extraFpsIds.size(); i++) {
+            if (extraFpsIds.get(i) == id) return extraFpsVals.get(i);
+        }
         return 120;
     }
 

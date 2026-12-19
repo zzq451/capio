@@ -253,6 +253,11 @@
                         android:text="1080P" />
 
                     <RadioButton
+                        android:id="@+id/rRes2k"
+                        style="@style/OptRowSm"
+                        android:text="2K" />
+
+                    <RadioButton
                         android:id="@+id/rRes4k"
                         style="@style/OptRowSm"
                         android:text="4K" />
