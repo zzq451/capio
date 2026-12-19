@@ -1376,13 +1376,17 @@ public class MainActivity extends Activity {
                     @Override public void onClick(DialogInterface d, int w) {
                         try {
                             // 把收件人/标题/正文都放进 mailto URI（很多邮箱客户端不读 EXTRA_*）
+                            String mbody = "[" + type + "]\n" + et.getText().toString()
+                                    + "\n\n---\n版本: " + versionName()
+                                    + "\n机型: " + android.os.Build.MODEL
+                                    + "\n系统: Android " + android.os.Build.VERSION.RELEASE;
                             String mailUri = "mailto:1599487358@qq.com"
                                     + "?subject=" + android.net.Uri.encode("Capio " + type)
-                                    + "&body=" + android.net.Uri.encode(et.getText().toString());
+                                    + "&body=" + android.net.Uri.encode(mbody);
                             Intent m = new Intent(Intent.ACTION_SENDTO,
                                     android.net.Uri.parse(mailUri));
                             m.putExtra(Intent.EXTRA_SUBJECT, "Capio " + type);
-                            m.putExtra(Intent.EXTRA_TEXT, et.getText().toString());
+                            m.putExtra(Intent.EXTRA_TEXT, mbody);
                             // 让用户选任意邮件客户端（QQ / Gmail / 系统邮件 等都能发）
                             startActivity(Intent.createChooser(m, "选择邮件应用"));
                         } catch (Throwable t) {
