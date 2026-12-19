@@ -1375,8 +1375,12 @@ public class MainActivity extends Activity {
                 .setNeutralButton("发邮件", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         try {
+                            // 把收件人/标题/正文都放进 mailto URI（很多邮箱客户端不读 EXTRA_*）
+                            String mailUri = "mailto:1599487358@qq.com"
+                                    + "?subject=" + android.net.Uri.encode("Capio " + type)
+                                    + "&body=" + android.net.Uri.encode(et.getText().toString());
                             Intent m = new Intent(Intent.ACTION_SENDTO,
-                                    android.net.Uri.parse("mailto:1599487358@qq.com"));
+                                    android.net.Uri.parse(mailUri));
                             m.putExtra(Intent.EXTRA_SUBJECT, "Capio " + type);
                             m.putExtra(Intent.EXTRA_TEXT, et.getText().toString());
                             // 让用户选任意邮件客户端（QQ / Gmail / 系统邮件 等都能发）
