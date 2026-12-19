@@ -12,7 +12,7 @@
 
     <!-- 一个颜色只表达一件事 -->
     <color name="accent">#FFFFFF</color>          <!-- 选中/开关：白（单色） -->
-    <color name="record">#FF453A</color>          <!-- systemRed：只用于录制 -->
+    <color name="record">#FF2B2B</color>          <!-- systemRed：只用于录制 -->
     <color name="accent_dim">#8E2B25</color>
     <color name="icon_bg">#1C1C1E</color>
 </resources>
