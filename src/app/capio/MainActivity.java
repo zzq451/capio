@@ -1354,6 +1354,7 @@ public class MainActivity extends Activity {
         final String[] types = {"Bug 反馈", "功能建议", "优化 / 其他"};
         new AlertDialog.Builder(this)
                 .setTitle("意见反馈")
+                .setMessage("也可以直接发邮件到 1599487358@qq.com")
                 .setItems(types, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         showFeedbackInput(types[which]);
@@ -1371,6 +1372,20 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(type)
                 .setView(et)
+                .setNeutralButton("发邮件", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        try {
+                            Intent m = new Intent(Intent.ACTION_SENDTO,
+                                    android.net.Uri.parse("mailto:1599487358@qq.com"));
+                            m.putExtra(Intent.EXTRA_SUBJECT, "Capio " + type);
+                            m.putExtra(Intent.EXTRA_TEXT, et.getText().toString());
+                            startActivity(m);
+                        } catch (Throwable t) {
+                            Toast.makeText(MainActivity.this,
+                                    "没有邮件应用，邮箱是 1599487358@qq.com", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                })
                 .setPositiveButton("提交", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         String text = et.getText().toString().trim();
