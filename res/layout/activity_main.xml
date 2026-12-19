@@ -373,6 +373,17 @@
                 </LinearLayout>
 
                 <Switch
+                    android:id="@+id/swClamp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:thumbTint="@color/text"
+                    android:trackTint="@color/switch_track"
+                    android:text="超出编码器能力时自动收口（关闭则按请求尺寸硬试）"
+                    android:textColor="@color/text"
+                    android:textSize="15sp" />
+
+                <Switch
                     android:id="@+id/swCfr"
                     android:thumbTint="@color/text"
                     android:trackTint="@color/switch_track"

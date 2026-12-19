@@ -168,6 +168,16 @@ public class CodecProbe {
         int ew = even(w);
         int eh = even(h);
         int ef = fps > 0 ? fps : 30;
+        if (app.capio.RecorderConfig.noClamp) {
+            // 用户关掉收口：按请求尺寸直接配，编码器不支持就让它失败/报错
+            p.w = ew; p.h = eh; p.fps = ef; p.adjusted = false;
+            MediaCodecInfo ci = choose(mime, ew, eh, ef);
+            if (ci != null) {
+                p.codecName = ci.getName();
+                try { p.hardware = ci.isHardwareAccelerated(); } catch (Throwable ignore) { }
+            }
+            return p;
+        }
 
         MediaCodecInfo ci = choose(mime, ew, eh, ef);
         if (ci == null) {
