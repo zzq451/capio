@@ -777,6 +777,19 @@ public class RecordService extends Service {
                 .setPriority(Notification.PRIORITY_LOW);
         b.addAction(new Notification.Action.Builder(
                 Icon.createWithResource(this, R.drawable.ic_notif), "停止", ps).build());
+        // Android 16（API 36）实时动态 / 上岛：请求升级为 promoted ongoing，并在状态栏胶囊显示「录制中」
+        if (Build.VERSION.SDK_INT >= 36) {
+            try {
+                android.os.Bundle ex = new android.os.Bundle();
+                ex.putBoolean("android.requestPromotedOngoing", true);
+                b.addExtras(ex);
+            } catch (Throwable ignore) { }
+            try {
+                java.lang.reflect.Method m = Notification.Builder.class
+                        .getMethod("setShortCriticalText", String.class);
+                m.invoke(b, "录制中");
+            } catch (Throwable ignore) { }
+        }
         return b.build();
     }
 
