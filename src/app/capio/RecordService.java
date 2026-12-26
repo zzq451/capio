@@ -756,6 +756,55 @@ public class RecordService extends Service {
         try { nm.notify(NOTIF_ID, buildNotification(text)); } catch (Throwable t) { }
     }
 
+    /** Android 16 实时动态诊断：权限 + 系统是否真的把我们的通知标成 promoted */
+    public static String promotionDiag(android.content.Context c) {
+        if (Build.VERSION.SDK_INT < 36) {
+            return "sdk=" + Build.VERSION.SDK_INT + " (<36，未启用)";
+        }
+        StringBuilder sb = new StringBuilder("sdk=").append(Build.VERSION.SDK_INT);
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
+            java.lang.reflect.Method m = NotificationManager.class
+                    .getMethod("canPostPromotedNotifications");
+            sb.append(" canPost=").append(m.invoke(nm));
+        } catch (Throwable t) {
+            sb.append(" canPost=ERR:").append(t.getClass().getSimpleName());
+        }
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
+            int flagVal = Notification.class.getField("FLAG_PROMOTED_ONGOING").getInt(null);
+            sb.append(" flagVal=0x").append(Integer.toHexString(flagVal));
+            statusLoop:
+            {
+                android.service.notification.StatusBarNotification[] list = nm.getActiveNotifications();
+                for (android.service.notification.StatusBarNotification sbn : list) {
+                    if (sbn.getId() == NOTIF_ID) {
+                        int fl = sbn.getNotification().flags;
+                        sb.append(" found=1 promoted=")
+                          .append((fl & flagVal) != 0 ? 1 : 0)
+                          .append(" flags=0x").append(Integer.toHexString(fl))
+                          .append(" shortCritical=")
+                          .append(shortCriticalOf(sbn.getNotification()));
+                        break statusLoop;
+                    }
+                }
+                sb.append(" found=0");
+            }
+        } catch (Throwable t) {
+            sb.append(" state=ERR:").append(t.getClass().getSimpleName());
+        }
+        return sb.toString();
+    }
+
+    private static String shortCriticalOf(Notification n) {
+        try {
+            Object v = n.getClass().getMethod("getShortCriticalText").invoke(n);
+            return String.valueOf(v);
+        } catch (Throwable t) {
+            return "ERR:" + t.getClass().getSimpleName();
+        }
+    }
+
     private Notification buildNotification(String text) {
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);

@@ -750,6 +750,46 @@ public class MainActivity extends Activity {
         }, "root-probe").start();
     }
 
+    private String lastDiagText = "";
+
+    /** 读厂商 ROM 版本：getprop 全量按关键词筛（覆盖各大魔改系统）+ Build.DISPLAY 兜底 */
+    private static String romInfo() {
+        StringBuilder out = new StringBuilder();
+        try {
+            Process p = Runtime.getRuntime().exec("getprop");
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            String[] kws = {"emui", "magic", "harmony", "miui", "hyperos", "oplus", "oppo",
+                    "vivo", "oneui", "flyme", "nubia", "redmagic", "myos", "zui", "legion",
+                    "lenovo", "asus", "rog", "zenui"};
+            String line;
+            int n = 0;
+            while ((line = r.readLine()) != null) {
+                String l = line.toLowerCase(java.util.Locale.US);
+                boolean hit = false;
+                for (String k : kws) {
+                    if (l.contains(k)) { hit = true; break; }
+                }
+                if (!hit) continue;
+                line = line.trim();
+                if (line.length() > 120) line = line.substring(0, 120);
+                if (out.length() > 0) out.append(" | ");
+                out.append(line);
+                if (++n >= 8) break;
+            }
+            r.close();
+            try { p.destroy(); } catch (Throwable ignore) { }
+        } catch (Throwable ignore) { }
+        return out.length() == 0 ? "-" : out.toString();
+    }
+
+    private String diagForFeedback() {
+        try { writeDiag(); } catch (Throwable ignore) { }
+        String d = lastDiagText == null ? "" : lastDiagText;
+        if (d.length() > 6000) d = d.substring(0, 6000) + "\n...(截断)";
+        return d;
+    }
+
     private void writeDiag() {
         StringBuilder sb = new StringBuilder();
         try {
@@ -760,6 +800,10 @@ public class MainActivity extends Activity {
         }
         sb.append("model=").append(Build.MODEL).append(" android=").append(Build.VERSION.RELEASE)
                 .append("(").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("brand=").append(Build.MANUFACTURER).append(" display=")
+                .append(Build.DISPLAY).append(" incremental=")
+                .append(Build.VERSION.INCREMENTAL).append('\n');
+        sb.append("rom=").append(romInfo()).append('\n');
         sb.append("switches: hz=").append(swRootHz.isChecked() ? 1 : 0)
                 .append(" touches=").append(swTouches.isChecked() ? 1 : 0)
                 .append(" split=").append(swSplit.isChecked() ? SPLIT_MB[splitSizeIdx] : 0)
@@ -809,6 +853,8 @@ public class MainActivity extends Activity {
             sb.append('\n');
         } catch (Throwable ignore) {
         }
+        sb.append("liveUpdate=").append(RecordService.promotionDiag(this)).append('\n');
+        lastDiagText = sb.toString();
         sb.append("root=").append(rootReport)
                 .append(" toggle=").append(swRootHz.isChecked() ? 1 : 0)
                 .append(" forceReport=").append(RecordService.rootForceReport).append('\n');
@@ -1413,7 +1459,8 @@ public class MainActivity extends Activity {
                             String mbody = "[" + type + "]\n" + et.getText().toString()
                                     + "\n\n---\n版本: " + versionName()
                                     + "\n机型: " + android.os.Build.MODEL
-                                    + "\n系统: Android " + android.os.Build.VERSION.RELEASE;
+                                    + "\n系统: Android " + android.os.Build.VERSION.RELEASE
+                                    + "\n\n--- 诊断信息 ---\n" + diagForFeedback();
                             String mailUri = "mailto:1599487358@qq.com"
                                     + "?subject=" + android.net.Uri.encode("Capio " + type)
                                     + "&body=" + android.net.Uri.encode(mbody);
@@ -1439,7 +1486,8 @@ public class MainActivity extends Activity {
                         String body = "[" + type + "]\n" + text
                                 + "\n\n---\n版本: " + versionName()
                                 + "\n机型: " + android.os.Build.MODEL
-                                + "\n系统: Android " + android.os.Build.VERSION.RELEASE;
+                                + "\n系统: Android " + android.os.Build.VERSION.RELEASE
+                                + "\n\n--- 诊断信息 ---\n" + diagForFeedback();
                         try {
                             android.content.ClipboardManager cm = (android.content.ClipboardManager)
                                     getSystemService(CLIPBOARD_SERVICE);
@@ -2336,6 +2384,26 @@ public class MainActivity extends Activity {
         }
         if (pickSize() == null) {
             Toast.makeText(this, "自定义分辨率写成 宽x高，例如 1080x2340", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (LiveUpdates.supported() && !LiveUpdates.canPost(this)
+                && !getSharedPreferences("capio_settings", MODE_PRIVATE)
+                        .getBoolean("livePrompted", false)) {
+            getSharedPreferences("capio_settings", MODE_PRIVATE).edit()
+                    .putBoolean("livePrompted", true).apply();
+            new AlertDialog.Builder(this)
+                    .setTitle("开启实时动态？")
+                    .setMessage("Android 16 的状态栏胶囊 / 岛可以显示「录制中」。\n系统默认不允许，需要你在设置里为 Capio 打开「实时动态」。")
+                    .setPositiveButton("去开启", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            if (!LiveUpdates.openSettings(MainActivity.this)) {
+                                Toast.makeText(MainActivity.this, "打不开实时动态设置",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton("这次先不", null)
+                    .show();
             return;
         }
         if (pickAudio() != RecorderConfig.AUDIO_NONE

@@ -1,3 +1,11 @@
+## v9.95.11
+- Android 16（API 36）实时动态：录制通知请求 promoted ongoing，状态栏胶囊短文本「录制中」
+- 意见反馈自动附带诊断信息（版本/机型/系统/ROM/cfg/引擎日志等）
+- diag 增加 ROM 版本：getprop 关键词筛选（EMUI/MIUI/One UI/Flyme/RedMagic/MyOS/ZUI/ROG…）+ Build.DISPLAY
+- diag 增加 liveUpdate 状态（canPost / promoted / shortCritical）
+- 实时动态引导：引导页「权限准备」卡片（仅 Android 16+ 显示）、录制开始时若未开启则提示一键跳设置（只提示一次）
+- 清理遗留旧命名，统一 Capio（keystore/线程名/prefs/diag 路径）
+
 ## v9.95.1
 - 关于页新增意见反馈（Bug 反馈 / 功能建议 / 优化·其他），可提交 GitHub Issues 或发邮件到 1599487358@qq.com
 - 2K 档位（1080P 下、4K 上）、帧率按屏幕刷新率动态追加 >120 选项

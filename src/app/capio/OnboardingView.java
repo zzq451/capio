@@ -291,6 +291,16 @@ public class OnboardingView extends LinearLayout {
             }
         }, notifyOk());
 
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            addPerm(p, "实时动态（Android 16+）",
+                    "允许后，录制时状态栏胶囊/岛会显示「录制中」；需要系统支持实时动态",
+                    new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            if (!LiveUpdates.openSettings(act)) toast("打不开实时动态设置");
+                        }
+                    }, LiveUpdates.canPost(act));
+        }
+
         addPerm(p, "显示在其他应用的上层", "悬浮球需要；不开启不影响录制", new OnClickListener() {
             @Override public void onClick(View v) {
                 try {
