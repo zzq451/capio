@@ -704,7 +704,7 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    /** 把屏幕/编码器实况写进 Download/OBSRec/diag.txt，方便排查 */
+    /** 把屏幕/编码器实况写进 Download/Capio/diag.txt，方便排查 */
     private void probeRoot() {
         new Thread(new Runnable() {
             @Override public void run() {
@@ -865,7 +865,7 @@ public class MainActivity extends Activity {
             ContentValues cv = new ContentValues();
             cv.put(MediaStore.MediaColumns.DISPLAY_NAME, "diag.txt");
             cv.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
-            cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/OBSRec");
+            cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Capio");
             Uri uri = cr.insert(coll, cv);
             if (uri == null) return;
             OutputStream os = cr.openOutputStream(uri);

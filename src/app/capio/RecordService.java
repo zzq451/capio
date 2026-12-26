@@ -33,7 +33,7 @@ import android.util.Log;
  */
 public class RecordService extends Service {
 
-    private static final String TAG = "OBSRec";
+    private static final String TAG = "Capio";
 
     public static final String ACTION_START = "app.capio.action.START";
     public static final String ACTION_STOP = "app.capio.action.STOP";
@@ -157,7 +157,7 @@ public class RecordService extends Service {
     public void onCreate() {
         super.onCreate();
         try {
-            float saved = getSharedPreferences("obs", MODE_PRIVATE).getFloat("mpps", 0f);
+            float saved = getSharedPreferences("capio", MODE_PRIVATE).getFloat("mpps", 0f);
             if (saved > AutoTuner.measuredMpps) AutoTuner.measuredMpps = saved;
         } catch (Throwable ignore) {
         }
@@ -169,7 +169,7 @@ public class RecordService extends Service {
             lastSelfTest = p.getString("lastSelfTest", "");
         } catch (Throwable ignore) {
         }
-        bgThread = new HandlerThread("obs-bg");
+        bgThread = new HandlerThread("capio-bg");
         bgThread.start();
         bg = new Handler(bgThread.getLooper());
         createChannel();
@@ -413,7 +413,7 @@ public class RecordService extends Service {
                 if (mpps > AutoTuner.measuredMpps) {
                     AutoTuner.measuredMpps = mpps;
                     try {
-                        getSharedPreferences("obs", MODE_PRIVATE).edit()
+                        getSharedPreferences("capio", MODE_PRIVATE).edit()
                                 .putFloat("mpps", (float) mpps).apply();
                     } catch (Throwable ignore) {
                     }

@@ -58,7 +58,7 @@ public class RecorderEngine {
         void onSegmentFull();
     }
 
-    private static final String TAG = "OBSRec";
+    private static final String TAG = "Capio";
     private static final String OUT_SUBDIR = "Movies/Capio";
 
     private final Context ctx;
@@ -271,7 +271,7 @@ public class RecorderEngine {
 
         note("createVirtualDisplay " + vdW + "x" + vdH + "@" + cfg.dpi
                 + (cropOn ? "（裁剪 " + encW + "x" + encH + "）" : ""));
-        vDisplay = projection.createVirtualDisplay("OBSRec", vdW, vdH, cfg.dpi,
+        vDisplay = projection.createVirtualDisplay("Capio", vdW, vdH, cfg.dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, vdSurface, null, null);
 
         try {
@@ -291,13 +291,13 @@ public class RecorderEngine {
 
         Thread vt = new Thread(new Runnable() {
             @Override public void run() { videoLoop(); }
-        }, "obs-video");
+        }, "capio-video");
         vt.start();
 
         if (aCodec != null) {
             Thread at = new Thread(new Runnable() {
                 @Override public void run() { audioLoop(); }
-            }, "obs-audio");
+            }, "capio-audio");
             at.start();
         }
 

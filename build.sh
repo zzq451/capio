@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OBS 录屏 —— 不用 Gradle 的手工构建流程
+# Capio 录屏 —— 不用 Gradle 的手工构建流程
 set -e
 export JAVA_HOME=/opt/jdk-17.0.2
 export PATH=$JAVA_HOME/bin:$PATH
@@ -8,9 +8,9 @@ SDK=/opt/android-sdk
 BT=$SDK/build-tools/30.0.3
 PLATFORM=$SDK/platforms/android-30/android.jar
 AAPT2=/usr/bin/aapt2
-SRC=/root/obsrc
+SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT=$SRC/build
-KS=$SRC/obsrec.keystore
+KS=$SRC/capio.keystore
 VER=${1:-1.0}
 CODE=${2:-1}
 
@@ -55,9 +55,9 @@ PY
 
 echo "==> 6/6 签名"
 if [ ! -f "$KS" ]; then
-    keytool -genkeypair -keystore "$KS" -alias obs -keyalg RSA -keysize 2048 \
+    keytool -genkeypair -keystore "$KS" -alias capio -keyalg RSA -keysize 2048 \
         -validity 10950 -storepass android -keypass android \
-        -dname "CN=OBS Recorder, OU=fish, O=fish, C=CN" >/dev/null 2>&1
+        -dname "CN=Capio, OU=fish, O=fish, C=CN" >/dev/null 2>&1
     echo "   已生成签名密钥"
 fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \

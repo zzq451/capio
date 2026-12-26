@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class FrameTest {
 
-    private static final String TAG = "OBSRec";
+    private static final String TAG = "Capio";
 
     private static final class Counter {
         final AtomicInteger n = new AtomicInteger();
